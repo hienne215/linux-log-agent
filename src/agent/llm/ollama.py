@@ -1,5 +1,6 @@
 """Bounded, non-streaming Ollama adapter. No tool dispatcher or retries."""
 import json
+from copy import deepcopy
 from http.client import HTTPException
 import math
 import re
@@ -27,6 +28,13 @@ ARGUMENT_REASONS = frozenset({'UNKNOWN_TOOL', 'ARGUMENTS_NOT_OBJECT', 'INVALID_C
     'ARGUMENT_SCHEMA'})
 ERROR_REASONS = {'OUTPUT_POLICY': POLICY_REASONS, 'INVALID_ARGUMENTS': ARGUMENT_REASONS}
 
+# Optional application-owned response format for a conclusion-only request.
+# Never applied to a native-tool selection. Local citation checks remain required.
+CONCLUSION_SCHEMA = {'type':'object','properties':{
+    'conclusion':{'type':'string','minLength':1,'maxLength':2048},
+    'citations':{'type':'array','items':{'type':'string'},'minItems':1,'maxItems':64}},
+    'required':['conclusion','citations'],'additionalProperties':False}
+
 
 def _argument_error(reason):
     error = AdapterError('INVALID_ARGUMENTS')
@@ -52,8 +60,30 @@ class OllamaConfig:
     max_response_bytes: int = 262144
     max_request_bytes: int = 131072
     max_tool_calls: int = 1  # Application-owned admission cap; not an Ollama API field.
+    structured_conclusion: bool = False  # Opt in; preserve existing sync Adapter defaults.
+    conclusion_citations: tuple[str, ...] = ()  # Application evidence IDs, not model input.
+
+    conclusion_max_chars: int = 2048
+    think: bool | None = None  # Opt-in; legacy profiles omit the wire field.
+    keep_alive: str | None = None
 
     def __post_init__(self):
+        if type(self.conclusion_max_chars) is not int or not 32 <= self.conclusion_max_chars <= 2048:
+            raise AdapterError('INVALID_CONFIG')
+        if self.think not in (None, False) or (self.think is not None and type(self.think) is not bool):
+            raise AdapterError('INVALID_CONFIG')
+        if self.keep_alive not in (None, '15m'):
+            raise AdapterError('INVALID_CONFIG')
+        if type(self.structured_conclusion) is not bool:
+            raise AdapterError('INVALID_CONFIG')
+        if (type(self.conclusion_citations) not in (tuple,list) or len(self.conclusion_citations)>64
+                or any(type(ref) is not str or not 1<=len(ref)<=128 or not ref.isprintable()
+                       for ref in self.conclusion_citations)
+                or len(set(self.conclusion_citations))!=len(self.conclusion_citations)
+                or (self.conclusion_citations and not self.structured_conclusion)):
+            raise AdapterError('INVALID_CONFIG')
+        # IPC JSON arrays become lists; detach and freeze at both boundaries.
+        object.__setattr__(self,'conclusion_citations',tuple(self.conclusion_citations))
         # Literal loopback only: no DNS, proxies, credentials, query or custom paths.
         if self.endpoint not in ('http://127.0.0.1:11434', 'http://[::1]:11434'):
             raise AdapterError('INVALID_CONFIG')
@@ -243,9 +273,15 @@ class OllamaAdapter:
         if tools:
             payload['tools'] = [{'type': 'function', 'function': {'name': t.name,
                                 'description': _clean(t.description), 'parameters': t.parameters}} for t in tools]
-        # Omit think entirely for the approved non-thinking Instruct model.
+        elif config.structured_conclusion:
+            payload['format'] = deepcopy(CONCLUSION_SCHEMA)
+            payload['format']['properties']['conclusion']['maxLength'] = config.conclusion_max_chars
+            if config.conclusion_citations:
+                payload['format']['properties']['citations']['items']['enum'] = list(config.conclusion_citations)
+        if config.think is not None:payload['think'] = config.think
+        if config.keep_alive is not None:payload['keep_alive'] = config.keep_alive
         try:
-            body = json.dumps(payload, ensure_ascii=False, allow_nan=False).encode('utf-8')
+            body = json.dumps(payload, ensure_ascii=False, allow_nan=False, separators=(',', ':')).encode('utf-8')
         except (ValueError, TypeError, UnicodeError):
             raise AdapterError('INVALID_INPUT') from None
         if len(body) > config.max_request_bytes:
@@ -301,7 +337,7 @@ class OllamaAdapter:
         if not calls and (require_tool or not clean.strip()):
             raise _policy_error('TOOL_REQUIRED' if require_tool else 'EMPTY_RESPONSE')
         metrics = {}
-        for key in ('prompt_eval_count', 'eval_count', 'eval_duration', 'total_duration'):
+        for key in ('prompt_eval_count', 'eval_count', 'eval_duration', 'total_duration', 'load_duration', 'prompt_eval_duration'):
             value = response.get(key)
             if value is not None and (type(value) is not int or not 0 <= value <= 2**63 - 1):
                 raise AdapterError('MALFORMED_RESPONSE')
@@ -313,6 +349,8 @@ class OllamaAdapter:
         total = metrics['total_duration']
         usage = Usage(metrics['prompt_eval_count'], count, seconds,
                       total / 1e9 if total is not None else None,
-                      count / seconds if count is not None and seconds else None)
+                      count / seconds if count is not None and seconds else None,
+                      metrics['load_duration'] / 1e9 if metrics['load_duration'] is not None else None,
+                      metrics['prompt_eval_duration'] / 1e9 if metrics['prompt_eval_duration'] is not None else None)
         return Completion('tool_calls' if calls else 'text', clean, tuple(calls), usage,
                           latency, self.config.model, 'stop', redacted)

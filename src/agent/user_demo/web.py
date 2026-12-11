@@ -1,0 +1,140 @@
+"""Loopback user-demo UI. Human confirmation is never an LLM tool."""
+import asyncio
+from copy import deepcopy
+from importlib.resources import files
+import json
+import os
+import threading
+from urllib.parse import urlsplit
+from agent.web import Handler as GuardedHandler,LocalServer,WebError
+from .profile import DemoFailure,UNIT,ROOT
+from .rollback import Rollback,operation_lock
+from .session import diagnose
+
+
+class Workspace:
+    def __init__(self):
+        self.lock=threading.RLock();self.worker=None;self.rollback=Rollback();self.closing=False;self.model_error=None
+        self.state=dict(phase='idle',timeline=[],target=UNIT,cleanup_pending=False);self.report=None
+    def snapshot(self):
+        with self.lock:return dict(**deepcopy(self.state),action=self.rollback.snapshot())
+    def start(self,kind,body):
+        with self.lock:
+            if self.closing or self.worker is not None and self.worker.is_alive():raise WebError('BUSY',409)
+            if self.worker:self.worker.join()
+            if kind=='diagnose':
+                if type(body) is not dict or set(body)!={'question','direct'} or type(body['direct']) is not bool or type(body['question']) is not str or not 0<len(body['question'].encode())<=2048:
+                    raise WebError('INVALID_REQUEST')
+                if not body['direct'] and self.model_error:raise WebError('MODEL_NOT_READY',503)
+                from agent.llm.redaction import _clean
+                body=dict(body,question=_clean(body['question']))
+            elif kind=='propose':
+                if body!={}:raise WebError('INVALID_REQUEST')
+            elif kind=='restore':
+                if type(body) is not dict or set(body)!={'action_id','confirmation'} or any(type(v) is not str or len(v)>64 for v in body.values()):raise WebError('INVALID_REQUEST')
+                # Reject invalid confirmation synchronously, before creating work.
+                a=self.rollback.snapshot()
+                if not a or body['action_id']!=a['action_id'] or body['confirmation']!=a['action_id']:
+                    raise WebError('EXACT_ACTION_ID_REQUIRED',403)
+            else:raise WebError('NOT_FOUND',404)
+            self.state.update(phase='running',operation=kind,error=None,cleanup_pending=True)
+            if kind=='diagnose':
+                self.state.update(timeline=[dict(kind='question',text=body['question'])],results={},audit=None,extraction=None,report=None)
+                self.report=None
+            self.worker=threading.Thread(target=self._work,args=(kind,body),name='lla-user-demo-owner',daemon=False)
+            self.worker.start()
+    def _work(self,kind,body):
+        async def work():
+            if kind=='diagnose':
+                observed={}
+                from .extraction import with_context
+                def progress(name,result,origin):
+                    observed[name]=result
+                    with self.lock:
+                        self.state['timeline'].append(dict(kind='tool',tool=name,origin=origin,result=result))
+                        self.state.update(results=deepcopy(observed),extraction=with_context(observed))
+                with operation_lock():
+                    report,results,audit=await diagnose(body['question'],direct=body['direct'],on_result=progress)
+                from .__main__ import report_artifact
+                from agent.cli.report_store import save_report
+                from uuid import uuid4
+                artifact=report_artifact(report,results,audit)
+                path=save_report('web-'+uuid4().hex+'.md',artifact,parent_path=ROOT)
+                origins={x['tool']:x['origin'] for x in audit['selected']}
+                timeline=[dict(kind='question',text=body['question'])]
+                for name in [x['tool'] for x in audit['selected']] if audit['selected'] else results:
+                    r=results.get(name)
+                    if r:timeline.append(dict(kind='tool',tool=name,origin=origins.get(name,'application'),result=r))
+                timeline.append(dict(kind='conclusion',text=audit.get('ai_text') or report.conclusion,limitation='Journal chỉ phản ánh invocation/cửa sổ đọc được; chưa xác nhận toàn bộ lịch sử hoặc mọi nguyên nhân.' if report.status=='limited' else '',citations=list(report.citations),status=report.status))
+                with self.lock:
+                    self.report=artifact;self.state.update(timeline=timeline,results=results,audit=audit,extraction=audit.get('extraction'),report=str(path),status=report.status)
+            elif kind=='propose':await self.rollback.propose()
+            else:await self.rollback.rollback_config(body['action_id'],body['confirmation'])
+        try:
+            asyncio.run(work())
+            with self.lock:self.state.update(phase='done',cleanup_pending=bool(self.rollback.action and self.rollback.action.get('cleanup_pending')))
+        except BaseException as error:
+            with self.lock:self.state.update(phase='error',error=error.code if isinstance(error,DemoFailure) else 'DEMO_OPERATION_FAILED',cleanup_pending=bool(self.rollback.action and self.rollback.action.get('cleanup_pending')))
+    def close(self):
+        with self.lock:self.closing=True;worker=self.worker
+        if worker:worker.join()  # Bounded operations keep their owner; never detach.
+
+
+class Handler(GuardedHandler):
+    def do_GET(self):
+        try:
+            parsed=urlsplit(self.path)
+            if parsed.query or parsed.fragment or parsed.scheme or parsed.netloc:raise WebError('NOT_FOUND',404)
+            self._guard(api=parsed.path.startswith('/api/'))
+            if self.path=='/':
+                page=files('agent.user_demo').joinpath('ui.html').read_text().replace('__NONCE__',self.server.token)
+                self._reply(200,page.encode(),'text/html; charset=utf-8')
+            elif self.path=='/api/state':self._reply(200,self.server.owner.snapshot())
+            elif self.path=='/api/report' and self.server.owner.report:
+                self._reply(200,self.server.owner.report.encode(),'text/markdown; charset=utf-8',download=True)
+            else:raise WebError('NOT_FOUND',404)
+        except WebError as e:self._reply(e.status,dict(error=e.code))
+    def do_POST(self):
+        try:
+            self._guard(api=True)
+            if self.headers.get('Origin')!=self.server.origin:raise WebError('ORIGIN_REQUIRED',403)
+            lengths=self.headers.get_all('Content-Length',[])
+            if self.headers.get('Content-Type')!='application/json' or self.headers.get('Transfer-Encoding') or len(lengths)!=1 or not lengths[0].isdigit() or not 0<int(lengths[0])<=4096:
+                raise WebError('INVALID_REQUEST')
+            from agent.llm.async_adapter import _decode
+            body=_decode(self.rfile.read(int(lengths[0])))
+            routes={'/api/diagnose':'diagnose','/api/propose':'propose','/api/restore':'restore'}
+            if self.path not in routes:raise WebError('NOT_FOUND',404)
+            self.server.owner.start(routes[self.path],body);self._reply(202,dict(accepted=True))
+        except WebError as e:self._reply(e.status,dict(error=e.code))
+        except Exception:self._reply(400,dict(error='INVALID_REQUEST'))
+
+
+class Server(LocalServer):
+    def __init__(self,port,owner):
+        # Reuse existing loopback Host/Origin/token/CSP implementation, not VM actions.
+        from http.server import HTTPServer
+        import secrets
+        self.owner=owner;self.token=secrets.token_hex(32)
+        HTTPServer.__init__(self,('127.0.0.1',port),Handler)
+        self.authority='127.0.0.1:'+str(self.server_port);self.origin='http://'+self.authority
+
+
+def main(port=8766):
+    if os.geteuid()==0 or not 1024<=port<=65535:print('ROOT_OR_PORT_DENIED');return 2
+    from .__main__ import deployment
+    deployment();owner=Workspace()
+    from .model import warmup,DEFAULT_MODEL
+    owner.state['model']=DEFAULT_MODEL
+    print('Đang nạp sẵn model; chưa gửi câu hỏi hoặc gọi công cụ…',flush=True)
+    try:owner.state['warmup']=warmup()
+    except DemoFailure as e:
+        owner.model_error=e.code;owner.state['warmup_error']=e.code
+    print('Nạp model: '+str(owner.state.get('warmup',owner.state.get('warmup_error'))),flush=True)
+    try:server=Server(port,owner)
+    except OSError:print('PORT_BUSY — không dừng ứng dụng khác.');return 2
+    print('Nginx user demo — '+server.origin+' · chỉ '+UNIT+' · Ctrl+C để đóng',flush=True)
+    try:server.serve_forever(poll_interval=.2)
+    except KeyboardInterrupt:pass
+    finally:server.server_close();owner.close()
+    return 0

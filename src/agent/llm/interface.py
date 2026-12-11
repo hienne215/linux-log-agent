@@ -40,6 +40,8 @@ class Usage:
     generation_seconds: float | None
     provider_total_seconds: float | None
     tokens_per_second: float | None
+    load_seconds: float | None = None
+    prompt_seconds: float | None = None
 
 
 @dataclass(frozen=True)

@@ -1,0 +1,19 @@
+[Unit]
+Description=Linux Log Agent private user Nginx on 127.0.0.1:8080
+
+[Service]
+Type=simple
+ExecStartPre=__PYTHON__ -B -m agent.user_demo.profile --test
+ExecStart=__PYTHON__ -B -m agent.user_demo.profile
+Environment="PYTHONPATH=__SOURCE__/src:__SOURCE__"
+Environment=PYTHONDONTWRITEBYTECODE=1
+Restart=no
+KillMode=control-group
+TimeoutStopSec=5
+NoNewPrivileges=yes
+MemoryMax=256M
+TasksMax=32
+CPUQuota=100%
+UMask=0077
+StandardOutput=journal
+StandardError=journal

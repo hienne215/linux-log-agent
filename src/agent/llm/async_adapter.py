@@ -75,7 +75,7 @@ def _completion(raw, tools, config):
         for value in (usage.prompt_tokens, usage.output_tokens):
             if value is not None and (type(value) is not int or not 0 <= value <= 2**63-1):
                 raise ValueError()
-        for value in (usage.generation_seconds, usage.provider_total_seconds, usage.tokens_per_second):
+        for value in (usage.generation_seconds, usage.provider_total_seconds, usage.tokens_per_second, usage.load_seconds, usage.prompt_seconds):
             if value is not None and (type(value) not in (int, float) or not math.isfinite(value) or value < 0):
                 raise ValueError()
         latency = item['latency_seconds']
