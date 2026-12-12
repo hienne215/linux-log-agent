@@ -74,8 +74,8 @@ class Binding:
                     match=re.fullmatch(r'config_sha256=[a-f0-9]{64}; exit=([0-9]+)\n([\s\S]+)',r['evidence'][0]['excerpt'])
                     if not match or (int(match[1])==0)!=r['data']['valid'] or match[2]!=r['data']['message']:raise ValueError()
                 if self.tool=='verify_fix':
-                    if r['data']['baseline_evidence_refs']!=[]:raise ValueError()
-                    if any(ref not in ids for c in r['data']['checks'] for ref in c['evidence_refs']):raise ValueError()
+                    from .verification import validate_health
+                    validate_health(r)
             raw=json.dumps(r,ensure_ascii=False,allow_nan=False)
             if len(raw.encode())>65536 or _clean(raw)!=raw:raise ValueError()
         except Exception:raise MCPClientError('MALFORMED_RESULT') from None

@@ -96,13 +96,39 @@ def safe_config(value):
 
 
 class Rollback:
-    def __init__(self):self.action=None;self.deadline=0
+    def __init__(self,*,persistent=False):
+        self.action=None;self.deadline=0;self.store=None
+        if persistent:
+            from .state_store import StateStore
+            self.store=StateStore('rollback')
+            saved=self.store.load()
+            if saved and saved.get('action') is not None:
+                a=saved['action']
+                if (type(a) is not dict or a.get('tool')!='rollback_config' or a.get('unit')!='lla-nginx-demo.service'
+                        or not re.fullmatch('[a-f0-9]{32}',str(a.get('action_id','')))
+                        or a.get('state') not in ('proposed','expired','rejected','rejected_changed','executing',
+                            'execution_unknown','verified','verification_incomplete','restart_failed')
+                        or type(a.get('cleanup_pending')) is not bool
+                        or a.get('executed') is not None and type(a['executed']) is not bool
+                        or type(a.get('expires_at')) is not str
+                        or any(not re.fullmatch('[a-f0-9]{64}',str(a.get(k,''))) for k in ('bad_sha256','good_sha256'))):
+                    raise DemoFailure('SAVED_STATE_INVALID')
+                try:datetime.fromisoformat(a['expires_at'].replace('Z','+00:00'))
+                except ValueError:raise DemoFailure('SAVED_STATE_INVALID') from None
+                self.action=deepcopy(a);self.action['recovered']=True
+                if a['state']=='proposed':self.action.update(state='expired',cleanup_pending=False)
+                elif a['state'] in ('executing','execution_unknown') or a.get('cleanup_pending'):
+                    self.action.update(state='execution_unknown',cleanup_pending=True,executed=a.get('executed'))
     def snapshot(self):
         if self.action and self.action['state']=='proposed' and time.monotonic()>=self.deadline:
             self.action['state']='expired'
         return deepcopy(self.action)
     def record(self,event):
         exclusive(ROOT/'history'/('rollback-'+uuid4().hex+'.json'),json.dumps(dict(event=event,at=stamp(),action=self.action),ensure_ascii=False).encode())
+        directory=os.open(ROOT/'history',os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+        try:os.fsync(directory)
+        finally:os.close(directory)
+        if self.store:self.store.save(dict(action=self.action,event=event))
     async def propose(self):
         from .__main__ import deployment
         from .session import diagnose
@@ -156,9 +182,8 @@ class Rollback:
                 from agent.cli.report_store import save_report
                 artifact='# USER DEMO — post rollback, no AI\n\n'+render_session_report(report,results,'DIRECT CHECK + REAL LINUX MCP')
                 path=save_report('rollback-'+self.action['action_id']+'.md',artifact,parent_path=ROOT)
-                passed=(results.get('check_config',{}).get('data',{}).get('valid') is True and
-                    all(c['result']=='pass' for c in results.get('verify_fix',{}).get('data',{}).get('checks',[])) and
-                    len(results.get('verify_fix',{}).get('data',{}).get('checks',[]))==2)
+                from .verification import recovery_passed
+                passed=recovery_passed(results)
                 self.action.update(state='verified' if passed and not report.cleanup_pending else 'verification_incomplete',
                     executed=True,after=results,cleanup_pending=report.cleanup_pending or audit['cleanup_pending'],
                     verification_scope='Config syntax + user service + marked HTTP loopback only; not general repair proof.',report=str(path))

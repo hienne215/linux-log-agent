@@ -106,3 +106,17 @@ Architecture and historical component scopes: [ARCHITECTURE](docs/ARCHITECTURE.m
 Older CLI/VM launchers remain in code for compatibility; they are not required
 for the single-port presentation route above. Full 12-tool real-Linux acceptance,
 formal Week 2 gate and deployment hardening are not claimed by this demo.
+
+## Reopening a session
+
+The unified web keeps the latest demo diagnosis, rollback receipt, system result
+and up to ten system comparison snapshots in private application state. Reports
+remain separate immutable private artifacts. Reopened observations are labelled
+historical, with their date/time; read again for current status. Confirmations
+are never saved or filled in. A pending proposal expires after web restart.
+An interrupted write remains unknown and blocked, never automatically replayed.
+Inspect outstanding processes/outcomes before an explicit `./scripts/demo cleanup`
+for the private instance. This reset closes the demo scenario without claiming
+that an interrupted earlier operation succeeded. An interrupted system/VM session
+requires ownership/cleanup inspection; resetting the private instance does not
+clear its uncertainty. No code in this persistence feature grants new privileges.

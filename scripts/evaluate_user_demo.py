@@ -27,7 +27,7 @@ class TestApproval(Rollback):
         super().record(event)
 
 
-def lock_protocol(output,mode):
+def lock_protocol(output,mode,repeats=3):
     source=Path(__file__).resolve().parents[1]
     fingerprint=hashlib.sha256()
     for f in sorted([*(source/'src').rglob('*.py'),*(source/'schemas').rglob('*.json'),Path(__file__).resolve()]):
@@ -36,7 +36,7 @@ def lock_protocol(output,mode):
         approval='scripted test-local Rollback object; not human acceptance or production auto approval',
         ai_grading='pending independent semantic review; application extraction is not AI accuracy',
         config_cases=[dict(name=n,expected_file='<demo>/conf/nginx.conf',expected_line=line) for n,old,new,line in cases()],
-        scenarios=[dict(name=n,expected_cause=c,repeats=3,required_evidence=s) for n,c,s in [
+        scenarios=[dict(name=n,expected_cause=c,repeats=repeats,required_evidence=s) for n,c,s in [
             ('bad_configuration','configuration',['nginx.test.v1','journal.user.v1']),
             ('occupied_port','port_conflict',['systemctl.user.v1','nginx.error_log.v1']),
             ('backend_stopped','backend_unavailable',['http.loopback.v1','nginx.error_log.v1']),
@@ -144,7 +144,7 @@ def export(output,rows,protocol_hash):
 
 async def main(args):
     output=args.output.absolute();output.mkdir(mode=0o700)
-    truth,sha=lock_protocol(output,args.mode);rows=[]
+    truth,sha=lock_protocol(output,args.mode,args.repeats);rows=[]
     try:
         if args.mode=='faults':
             for case in cases():rows.append(await config_run(output,case))
@@ -153,7 +153,7 @@ async def main(args):
             save(output/'warmup.json',warmup())
             for scenario in truth['scenarios']:
                 if args.scenario and scenario['name']!=args.scenario:continue
-                for repeat in range(1,4):rows.append(await scenario_run(output,scenario,repeat))
+                for repeat in range(1,scenario['repeats']+1):rows.append(await scenario_run(output,scenario,repeat))
     finally:
         await reset()
         final_http=(await http())[0]
@@ -166,6 +166,7 @@ if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__,allow_abbrev=False)
     parser.add_argument('--mode',choices=('faults','scenarios'),required=True)
     parser.add_argument('--output',type=Path,required=True)
+    parser.add_argument('--repeats',type=int,choices=(1,2,3),default=3,help='Locked repeats per scenario; default preserves original 15-run protocol')
     parser.add_argument('--scenario',choices=('bad_configuration','occupied_port','backend_stopped','error_logs','service_stopped'),help='Explicit affected-case delta; original evidence remains immutable')
     parser.add_argument('--run-private-demo',action='store_true',required=True)
     args=parser.parse_args()

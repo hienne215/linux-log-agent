@@ -16,7 +16,10 @@ def diagnosis_busy(owner):
 class SystemTools:
     def __init__(self, demo, *, diagnostics=None, actions=None):
         self.demo = demo
-        self.diagnostics = DiagnosisOwner() if diagnostics is None else diagnostics
+        if diagnostics is None:
+            from .state_store import StateStore
+            diagnostics = DiagnosisOwner(store=StateStore('system') if getattr(demo,'persistent',False) else None)
+        self.diagnostics = diagnostics
         self.actions = ActionWorkspace() if actions is None else actions
 
     @property

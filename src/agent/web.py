@@ -16,7 +16,7 @@ from agent.llm.redaction import _clean
 from agent.model_profile import MODEL
 from agent.read_only import SCOPES, drive, format_brief, natural_health_profile, write_requested
 from agent.session_report import render_session_report
-from agent.checks import run_check
+from agent.checks import CHECKS, run_check
 from agent.incidents import SnapshotHistory, IncidentArchive
 from agent.cli.report_store import StoreError
 from agent.web_actions import ActionWorkspace, ActionError
@@ -35,6 +35,7 @@ QUICK_CHECKS = (
     ('config', 'Cấu hình', 'Kiểm tra cú pháp cấu hình Nginx, nói rõ nếu thiếu quyền.'),
 )
 WEB_SCOPES = frozenset({'all', *(row[0] for row in QUICK_CHECKS)})
+CHECKS_TOOLS = frozenset(value[0] for value in CHECKS.values())
 LABEL = 'LIVE OLLAMA + REAL LINUX MCP'
 LIMIT = 4096
 
@@ -59,7 +60,7 @@ class DiagnosisOwner:
     existing Agent cleanup owners are joined. No second job during cleanup.
     Closing the server joins this worker; it never abandons an active session.
     """
-    def __init__(self, *, backend='ollama', runner=drive, check_runner=run_check, archive=None):
+    def __init__(self, *, backend='ollama', runner=drive, check_runner=run_check, archive=None, store=None):
         if backend not in ('ollama', 'mock'): raise ValueError('INVALID_BACKEND')
         self.backend, self.runner, self.check_runner = backend, runner, check_runner
         self.history = SnapshotHistory()
@@ -71,6 +72,51 @@ class DiagnosisOwner:
         self.state = {'phase': 'idle', 'cleanup_pending': False}
         self.report_text = None
         self.lab = None
+        self.store = store
+        if store is not None:
+            saved = store.load()
+            if saved:
+                import re
+                records = saved.get('history')
+                state, report_name = saved.get('state'), saved.get('report')
+                if (type(state) is not dict or state.get('phase') not in ('idle','running','cancelling','done','cancelled','error')
+                        or type(records) is not list or len(records)>10):raise WebError('SAVED_STATE_INVALID')
+                for pair in records:
+                    if type(pair) is not list or len(pair)!=2:raise WebError('SAVED_STATE_INVALID')
+                    record, name = pair
+                    if (type(record) is not dict or not re.fullmatch('[a-f0-9]{32}',str(record.get('id','')))
+                            or type(record.get('facts')) is not dict or type(record.get('tools')) is not list
+                            or not set(record['tools'])<=set(CHECKS_TOOLS)
+                            or name!='system-'+record['id']+'.md'
+                            or record['id'] in self.history.records):raise WebError('SAVED_STATE_INVALID')
+                    from agent.cli.report_store import read_report
+                    self.history.records[record['id']] = (record,read_report(name,parent_path=store.root))
+                self.state = state
+                if report_name is not None:
+                    from agent.cli.report_store import read_report
+                    if report_name!='system-'+str(state.get('id'))+'.md':raise WebError('SAVED_STATE_INVALID')
+                    self.report_text=read_report(report_name,parent_path=store.root)
+                self.state['recovered_history'] = True
+                if state.get('phase') in ('running','cancelling'):
+                    self.state.update(phase='error',error='SESSION_INTERRUPTED',cleanup_pending=True,
+                        report_available=False,text='Phiên cũ bị gián đoạn; chưa xác nhận cleanup. Không tự gửi lại.')
+                    self.report_text = None
+
+    def _persist(self):
+        if self.store is not None:
+            from agent.cli.report_store import save_report,read_report
+            # The renderer already validates/redacts Markdown. Keep that immutable
+            # artifact separate; do not feed escaped Markdown back through a JSON
+            # credential parser. Snapshot metadata still passes StateStore's filter.
+            def publish(identity,text):
+                name='system-'+identity+'.md'
+                if (self.store.root/'reports'/name).exists():
+                    if read_report(name,parent_path=self.store.root)!=text:raise WebError('SAVED_STATE_INVALID')
+                else:save_report(name,text,parent_path=self.store.root)
+                return name
+            records=[[record,publish(record['id'],text)] for record,text in self.history.records.values()]
+            report=publish(self.state['id'],self.report_text) if self.report_text is not None else None
+            self.store.save(dict(state=self.state,report=report,history=records))
 
     def _join_lab(self):
         while self.lab is not None:
@@ -110,6 +156,10 @@ class DiagnosisOwner:
                           'mode': mode, 'target_id': target,
                           'model': 'Không gọi AI' if mode=='check' else MODEL if self.backend == 'ollama' else 'MOCK — kịch bản cố định',
                           'backend': self.backend, 'target': 'laptop này' if target=='local' else 'linux-log-lab-hien (VM)', 'tools': [], 'evidence': []}
+            try:self._persist()  # Persist intent before dispatch; no automatic recovery/replay.
+            except Exception:
+                self.state.update(phase='error',error='STATE_SAVE_FAILED',cleanup_pending=False)
+                raise WebError('STATE_SAVE_FAILED',503) from None
             self.thread = threading.Thread(target=self._work, args=(question, scope, mode, target), name='lla-web-diagnosis', daemon=False)
             self.thread.start()
             return job_id
@@ -181,6 +231,9 @@ class DiagnosisOwner:
             with self.lock:
                 self.task = self.loop = None
                 self.state['elapsed_seconds'] = round(time.monotonic() - started, 2)
+                try:self._persist()
+                except Exception:
+                    self.state.update(phase='error',error='STATE_SAVE_FAILED',report_available=False)
 
     def snapshot(self, job_id=None):
         with self.lock:

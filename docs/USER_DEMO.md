@@ -12,8 +12,8 @@ explanation is separate. The timeline labels **AI chọn** / **Ứng dụng thê
 this fast demo normally uses application-owned reads. Each timeline row represents one actual call and is collapsed initially; evidence IDs, source details and raw logs
 are inside it. Journal and private error-log counts are reported separately; an unreadable source is never shown as zero. Metadata/hashes are under **Nâng cao**. The existing system diagnostic, incident
 and VM action owners are hosted on the same guarded loopback server; the
-existing VM confirmation flow is unchanged. Results survive a page reload while the web process remains
-alive; restarting that process is not durable session persistence. Confirmation
+existing VM confirmation flow is unchanged. Demo/system snapshots and reports
+survive a web restart as labelled historical observations. Confirmation
 text is deliberately never restored or filled automatically. The restore form appears only after an explicit proposal.
 Results are timestamped snapshots; press check to refresh after an external edit.
 
@@ -72,10 +72,10 @@ be started for this application.
   `service_status`, `verify_fix`, `disk_usage`, `listening_ports`, `list_failed_units`,
   `query_journal`, `search_log`, `memory_oom_events`, `failed_logins`, `detect_anomaly`,
   `check_config`. Nginx here is **system nginx.service / port 80**, not the demo.
-* **Hồ sơ & so sánh:** keep up to ten validated system observations in web memory,
+* **Hồ sơ & so sánh:** keep the last ten validated system observations in private state,
   explicitly save private immutable incident reports, compare two time-ordered
   observations of the same machine, download full reports. A comparison is not
-  a claim of repair. Saved incidents persist; unsaved session history ends with
+  a claim of repair. Recent history and saved incidents persist after restarting
   the web process. Demo reports remain downloadable in the first tab.
 * **Hành động VM:** exposes the existing `restart_service` human-terminal workflow
   for linux-log-lab-hien only. Web can open the trusted terminal and read validated
@@ -151,6 +151,18 @@ from this syntax-only model projection to reduce input. Other failure types stil
 include service/HTTP/log context. Model, deadline, approval and retry limits are
 unchanged. A single fast response is not a latency or reliability guarantee.
 
+Measured `nginx -t` exit, service state and HTTP status are also projected as
+explicit **application-extracted fields**, without an expected cause or a
+scripted model answer. A narrow rejection check hides known explicit model
+contradictions (for example, claiming a syntax error after a passing syntax
+check, or claiming it already repaired something in this read-only diagnosis).
+Obviously unfinished prose is rejected too, without silently completing it.
+Rejected prose is not rewritten into a fake AI success and triggers no retry;
+the existing application recommendation remains available. This conservative
+check can reject benign wording and cannot catch every semantic mistake.
+Accepted model prose still requires human checking. The system-tool chat retains
+its existing separate policy; this check applies to the private Nginx demo.
+
 ## Security / oral-exam limitations
 
 AI and human browser share one OS user. Exact typed-ID + Host/Origin/session token
@@ -174,11 +186,32 @@ directory, saves/hash-locks expected causes/sources/locations before any case,
 measures one run record per repetition, and exports `results.csv`, `RESULTS.md`
 and raw redacted results. `--mode faults` verifies real rollback with typed-ID
 simulation in an evaluator-local object, never approval of the production UI.
-`--mode scenarios` performs 15 live explanations; expected answers are locked
+`--mode scenarios` performs 15 live explanations by default; `--repeats 2`
+locks ten runs (five cases, twice each) before execution. Old result sets and
+their expected answers are never changed. Expected answers are locked
 beforehand. Review actual model text against that protocol independently. Do not
 count application-extracted file/line, citation resolution or pytest PASS as AI
 semantic correctness. Source code, tests and fixtures are versioned; live outputs
 and personal paths are not submission source.
+
+## Persisted sessions and verified recovery
+
+The latest demo result, rollback receipt and last ten system snapshots survive
+normal web restarts. They are historical observations, not a fresh health check.
+Private JSON snapshots are capped at 1 MiB and mode 0600; reports remain private,
+immutable files. Missing/invalid/unsafe state fails closed. Confirmations are not
+persisted. Pending approval expires on restart; interrupted writes stay unknown
+and block new writes. There is no automatic replay, retry or AI approval route.
+For an interrupted system/VM session, inspect cleanup ownership separately;
+`demo reset` only repairs the named private demo and does not certify old jobs.
+History files from before this version are preserved, not silently migrated.
+
+Recovery is labelled verified only when fresh config syntax is valid and the
+canonical health result contains exactly one `service_active` and one
+`http_health` check, each with matching source/unit/timestamps and existing,
+unique evidence references. The aggregate must agree with those checks and be
+`pass`; partial/error/unknown results cannot certify recovery. This is a bounded
+config/service/loopback check, not proof of semantic root cause or general repair.
 
 ## UI regression and screenshots (no real approval)
 

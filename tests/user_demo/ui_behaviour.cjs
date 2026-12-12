@@ -201,5 +201,14 @@ await test('system polling preserves an expanded unchanged evidence and clears o
 await test('AI deadline is clearly an explanation failure, not a failed restore',async()=>{
  const s=structuredClone(fixtures.insufficient);s.audit={...s.audit,error:'DEADLINE_EXCEEDED',ai_available:false};const h=harness(s);await h.ready();assert.match(h.text('ai-note'),/AI đã hết thời gian chờ/);assert.doesNotMatch(h.text('ai-note'),/Chưa hoàn tất thao tác/);
 });
+await test('reopened result is historical and old proposal remains expired',async()=>{
+ const s=structuredClone(fixtures.expired);s.recovered_history=true;s.action.recovered=true;const h=harness(s);await h.ready();assert.match(h.text('status'),/dữ liệu cũ/);assert.match(h.text('action-status'),/Lịch sử/);assert.equal(h.nodes.restore.disabled,true);assert.equal(h.nodes.confirmation.value,'');assert.equal(h.requests.filter(r=>r.method==='POST').length,0);
+});
+await test('old verified snapshot is not presented as a fresh recovery',async()=>{
+ const s=structuredClone(fixtures.approved);s.recovered_history=true;const h=harness(s);await h.ready();assert.match(h.text('status'),/dữ liệu cũ/);assert.doesNotMatch(h.text('advice'),/Đã khôi phục thành công/);
+});
+await test('interrupted and unsaved state have readable errors, no retry',async()=>{
+ for(const code of ['SESSION_INTERRUPTED','RECOVERY_REQUIRED','STATE_SAVE_FAILED']){const h=harness({...fixtures.normal,phase:'error',error:code});await h.ready();assert.doesNotMatch(h.text('status'),/Mã lỗi:/);assert.equal(h.requests.filter(r=>r.method==='POST').length,0);}
+});
 console.log(count+' frontend checks PASS; fake HTTP/DOM only, no real actions.');
 })().catch(error=>{console.error(error);process.exitCode=1;});

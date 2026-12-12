@@ -75,7 +75,14 @@ class RollbackTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(DemoFailure,'ACTION_ALREADY_CONSUMED'):await self.manager.rollback_config(a['action_id'],a['action_id'])
     async def test_success_backup_one_restart_and_consumed_action(self):
         a=await self.propose()
-        after={'check_config':{'data':{'valid':True}},'verify_fix':{'data':{'checks':[{'result':'pass'},{'result':'pass'}]}}}
+        from agent.user_demo.collect import stamp,UNIT,SOURCE
+        at=stamp()
+        checks=[dict(check_type=kind,result='pass',evidence_refs=[key])
+                for kind,key in [('service_active','service'),('http_health','http')]]
+        evidence=[dict(evidence_id=key,source=SOURCE+source,unit=UNIT,observed_at=at,redacted=True,truncated=False)
+                  for key,source in [('service','systemctl.user.v1'),('http','http.loopback.v1')]]
+        after={'check_config':{'status':'ok','data':{'valid':True}},'verify_fix':dict(status='ok',started_at=at,completed_at=at,evidence=evidence,
+            data=dict(unit=UNIT,action_id=None,baseline_evidence_refs=[],verified_at=at,overall_result='pass',checks=checks))}
         def replace(value):
             exclusive(self.root/'history'/'test-bad-backup.conf',private_read(self.config));self.config.write_bytes(value)
         with patch.object(r,'validate_candidate',new=AsyncMock()),patch('agent.user_demo.__main__.replace_config',side_effect=replace),patch('agent.user_demo.__main__.systemctl',new=AsyncMock(return_value=0)) as start,patch('agent.user_demo.__main__.wait_http',new=AsyncMock()),patch('agent.user_demo.session.diagnose',new=AsyncMock(return_value=(Report('limited'),after,dict(cleanup_pending=False)))),patch('agent.session_report.render_session_report',return_value='safe report'),patch('agent.cli.report_store.save_report',return_value='reports/safe.md'):

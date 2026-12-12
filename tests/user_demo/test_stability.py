@@ -77,6 +77,35 @@ class ConfigContextTests(unittest.TestCase):
         self.assertEqual(x['context_status'],'CONFIG_CHANGED');self.assertNotIn('line_preview',x)
 
 class ProjectionTests(unittest.TestCase):
+    def test_obvious_contradictions_or_claimed_writes_are_rejected(self):
+        from agent.user_demo.session import explanation_contradicts
+        results=dict(check_config=dict(status='ok',data=dict(valid=True)),
+                     service_status=dict(status='ok',data=dict(active_state='active')))
+        for text in ('Nginx có lỗi cấu hình.','File cấu hình không hợp lệ.',
+                     'Điều này có thể do lỗi trong cấu hình hoặc sự cố liên quan đến file cấu hình.',
+                     'Nginx syntax error.','File không tồn tại trong cấu hình.',
+                     'Lỗi open() và kết thúc dịch vụ.','Đã khôi phục thành công.',
+                     'Sau khi sửa lỗi, Nginx hoạt động trở lại.'):
+            with self.subTest(text=text):self.assertTrue(explanation_contradicts(text,results))
+        for text in ('Không có lỗi cấu hình.','Không phải lỗi cú pháp.',
+                     'Nginx is active; no syntax error.','Thiếu tệp web được yêu cầu; kiểm tra URL.'):
+            with self.subTest(text=text):self.assertFalse(explanation_contradicts(text,results))
+        results['check_config']['data']['valid']=False
+        self.assertFalse(explanation_contradicts('Có lỗi cấu hình.',results))
+
+    def test_measured_fields_are_extracted_not_guessed_causes(self):
+        from agent.user_demo.session import project
+        from agent.coordinator import Evidence,Observation
+        values=[('cfg','nginx.test.v1','config_sha256='+('a'*64)+'; exit=0\nsyntax is ok'),
+                ('service','systemctl.user.v1',json.dumps(dict(active_state='inactive',sub_state='dead',load_state='loaded'))),
+                ('http','http.loopback.v1','HEAD http://127.0.0.1:8080/; status=200; instance_marker=true')]
+        obs=(Observation(tuple(Evidence(i,'collector.user_demo.'+src,json.dumps(dict(excerpt=text))) for i,src,text in values)),)
+        p=project(obs)[0]
+        self.assertIn('not AI inference',p.note);self.assertIn('syntax_valid=true',p.note)
+        self.assertIn('active_state=inactive',p.note);self.assertIn('http_status=200',p.note)
+        self.assertNotIn('cause=',p.note);self.assertEqual([e.id for e in p.evidence],['cfg','service','http'])
+        self.assertEqual(project((Observation(()),))[0].note,'')
+
     def observations(self, *, config_error=True, matching_log=True):
         from agent.coordinator import Evidence,Observation
         diagnostic='duplicate listen in <demo>/conf/nginx.conf:13'

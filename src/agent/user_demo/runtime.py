@@ -119,6 +119,8 @@ async def reset():
     info=path.stat()
     target=ROOT/'run/log-window.json';pending=ROOT/'run'/('window-'+__import__('uuid').uuid4().hex)
     exclusive(pending,json.dumps(dict(inode=info.st_ino,offset=info.st_size)).encode());os.replace(pending,target)
+    from .state_store import retire_after_operator_reset
+    retire_after_operator_reset()
 
 
 async def prepare():

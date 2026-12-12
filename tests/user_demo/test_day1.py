@@ -146,6 +146,24 @@ class LoopTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(s.model.selected),4);s.adapter.complete.assert_awaited_once()
 
 class ProgressTests(unittest.IsolatedAsyncioTestCase):
+    async def test_incomplete_model_prose_is_not_presented_as_valid_explanation(self):
+        from agent.user_demo.session import diagnose
+        from agent.coordinator import Report,Decision
+        from unittest.mock import patch
+        with patch('agent.user_demo.session.run_session',new=AsyncMock(return_value=(Report('limited'),{}))),patch('agent.user_demo.advice.read_error_log',return_value=dict(evidence=[],data=dict(count=0))),patch('agent.user_demo.session.AsyncDecisionSource.choose',new=AsyncMock(return_value=Decision(conclusion='Kiểm tra cấu hình Ng',citations=()))) as choose:
+            report,actual,audit=await diagnose('Explain')
+        choose.assert_awaited_once();self.assertFalse(audit['ai_available'])
+        self.assertEqual(audit['error'],'EXPLANATION_INCOMPLETE');self.assertEqual(audit['ai_text'],'')
+    async def test_contradictory_ai_is_not_rewritten_retried_or_kept_as_success(self):
+        from agent.user_demo.session import diagnose
+        from agent.coordinator import Report,Decision
+        from unittest.mock import patch
+        results=dict(check_config=dict(status='ok',data=dict(valid=True),evidence=[]))
+        with patch('agent.user_demo.session.run_session',new=AsyncMock(return_value=(Report('limited'),results))),patch('agent.user_demo.advice.read_error_log',return_value=dict(evidence=[],data=dict(count=0))),patch('agent.user_demo.session.AsyncDecisionSource.choose',new=AsyncMock(return_value=Decision(conclusion='Có lỗi cấu hình.',citations=()))) as choose:
+            report,actual,audit=await diagnose('Explain actual evidence')
+        choose.assert_awaited_once();self.assertEqual(actual,results)
+        self.assertFalse(audit['ai_available']);self.assertEqual(audit['error'],'EXPLANATION_CONTRADICTION')
+        self.assertEqual(audit['ai_text'],'');self.assertNotIn('Có lỗi cấu hình.',report.conclusion)
     async def test_progress_does_not_dispatch_or_change_origin(self):
         from agent.user_demo.session import diagnose
         from agent.coordinator import Report

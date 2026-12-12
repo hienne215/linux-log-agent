@@ -17,9 +17,30 @@ from .session import diagnose
 
 
 class Workspace:
-    def __init__(self):
-        self.lock=threading.RLock();self.worker=None;self.rollback=Rollback();self.closing=False;self.model_error=None
+    def __init__(self,*,persistent=False):
+        self.persistent=persistent;self.store=None
+        self.lock=threading.RLock();self.worker=None;self.rollback=Rollback(persistent=persistent);self.closing=False;self.model_error=None
         self.state=dict(phase='idle',timeline=[],target=UNIT,cleanup_pending=False);self.report=None
+        if persistent:
+            from .state_store import StateStore
+            self.store=StateStore('demo');saved=self.store.load()
+            if saved:
+                if (type(saved.get('state')) is not dict or saved['state'].get('phase') not in ('idle','running','done','error')):
+                    raise DemoFailure('SAVED_STATE_INVALID')
+                self.state=saved['state'];self.state.update(recovered_history=True)
+                report=saved.get('report')
+                if report:
+                    from agent.cli.report_store import read_report
+                    path=PurePosixPath(report)
+                    if path.parent!=PurePosixPath('reports'):raise DemoFailure('SAVED_STATE_INVALID')
+                    self.report=read_report(path.name,parent_path=ROOT)
+                if self.state.get('phase')=='running':
+                    self.state.update(phase='error',error='SESSION_INTERRUPTED',cleanup_pending=True)
+            action=self.rollback.snapshot()
+            if action and action.get('cleanup_pending'):
+                self.state.update(phase='error',error='RECOVERY_REQUIRED',cleanup_pending=True)
+    def persist(self):
+        if self.store:self.store.save(dict(state=self.state,report=self.state.get('report')))
     def snapshot(self):
         with self.lock:return dict(**deepcopy(self.state),action=self.rollback.snapshot())
     def start(self,kind,body):
@@ -45,9 +66,14 @@ class Workspace:
                     raise WebError('EXACT_ACTION_ID_REQUIRED',403)
             else:raise WebError('NOT_FOUND',404)
             self.state.update(phase='running',operation=kind,error=None,cleanup_pending=True,stage=None)
+            self.state.pop('recovered_history',None)
             if kind=='diagnose':
                 self.state.update(timeline=[dict(kind='question',text=body['question'])],results={},audit=None,extraction=None,recommendation=None,report=None,status=None,ai_requested=not body['direct'])
                 self.report=None
+            try:self.persist()  # Durable intent before starting a worker or write.
+            except DemoFailure:
+                self.state.update(phase='error',error='STATE_SAVE_FAILED',cleanup_pending=False)
+                raise WebError('STATE_SAVE_FAILED',503) from None
             self.worker=threading.Thread(target=self._work,args=(kind,body),name='lla-user-demo-owner',daemon=False)
             self.worker.start()
     def _work(self,kind,body):
@@ -104,9 +130,14 @@ class Workspace:
                             self.state['timeline'].extend(dict(kind='tool',tool=name,origin='application',stage='after_restore',result=value) for name,value in result['after'].items())
         try:
             asyncio.run(work())
-            with self.lock:self.state.update(phase='done',cleanup_pending=bool(cleanup_pending or self.rollback.action and self.rollback.action.get('cleanup_pending')))
+            with self.lock:
+                self.state.update(phase='done',cleanup_pending=bool(cleanup_pending or self.rollback.action and self.rollback.action.get('cleanup_pending')))
+                self.persist()
         except BaseException as error:
-            with self.lock:self.state.update(phase='error',error=error.code if isinstance(error,DemoFailure) else 'DEMO_OPERATION_FAILED',cleanup_pending=bool(cleanup_pending or isinstance(error,DemoFailure) and error.code=='CLEANUP_PENDING' or self.rollback.action and self.rollback.action.get('cleanup_pending')))
+            with self.lock:
+                self.state.update(phase='error',error=error.code if isinstance(error,DemoFailure) else 'DEMO_OPERATION_FAILED',cleanup_pending=bool(cleanup_pending or isinstance(error,DemoFailure) and error.code=='CLEANUP_PENDING' or self.rollback.action and self.rollback.action.get('cleanup_pending')))
+                try:self.persist()
+                except DemoFailure:self.state.update(error='STATE_SAVE_FAILED')
     def close(self):
         with self.lock:self.closing=True;worker=self.worker
         if worker:worker.join()  # Bounded operations keep their owner; never detach.
@@ -176,7 +207,7 @@ class Server(LocalServer):
 def main(port=8766):
     if os.geteuid()==0 or not 1024<=port<=65535:print('ROOT_OR_PORT_DENIED');return 2
     from .__main__ import deployment
-    deployment();owner=Workspace()
+    deployment();owner=Workspace(persistent=True)
     # Claim the single UI port before any model request, not after warmup.
     try:server=Server(port,owner)
     except OSError:print('PORT_BUSY — không dừng ứng dụng khác.');return 2
