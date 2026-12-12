@@ -145,10 +145,10 @@ class Rollback:
             self.record('human_confirmed_consumed')  # Durable before side effects; no retry.
             try:
                 # replace_config fsyncs a private bad backup BEFORE atomic replacement.
-                replace_config(good);self.action['restored_sha256']=digest(good);self.record('config_restored')
+                replace_config(good);self.action.update(restored_sha256=digest(good),configuration_restored=True,executed=True);self.record('config_restored')
                 self.action['restart_dispatches']=1;self.action['restart_may_have_run']=True
                 code=await systemctl('restart')
-                self.action['restart_exit_code']=code
+                self.action['restart_exit_code']=code;self.action['restart_succeeded']=code==0
                 if code:raise DemoFailure('RESTART_FAILED')
                 await wait_http()
                 report,results,audit=await diagnose('Post rollback read-only verification',direct=True)
@@ -165,7 +165,7 @@ class Rollback:
                 self.record('verification');return self.snapshot()
             except BaseException as error:
                 known_failure=isinstance(error,DemoFailure) and error.code=='RESTART_FAILED'
-                self.action.update(state='restart_failed' if known_failure else 'execution_unknown',executed=False if known_failure else None,
+                self.action.update(state='restart_failed' if known_failure else 'execution_unknown',executed=True if self.action.get('configuration_restored') else None,
                     error=error.code if isinstance(error,DemoFailure) else 'ROLLBACK_INTERRUPTED',
                     cleanup_pending=not isinstance(error,DemoFailure) or error.code=='CLEANUP_PENDING')
                 self.record('execution_unknown')

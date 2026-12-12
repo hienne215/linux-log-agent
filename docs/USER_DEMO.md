@@ -27,7 +27,7 @@ Application extraction, advice and AI output remain separate in UI/reports.
    Any changed file, expired ID, failed candidate test or absent checkpoint rejects
    the write. The bad version is fsynced to history before atomic replacement.
 5. Press restore once. Check the before/after table: actual syntax, service and
-   marked HTTP 200. Do not resend an unknown execution. `./scripts/demo reset`
+   marked HTTP 200. Do not resend an unknown execution. If config replacement succeeded but restart or verification failed, the UI explicitly says config was changed; `executed=true` is not `repair verified`. The bad backup remains available. `./scripts/demo reset`
    explicitly restores healthy demo config/backend, saving a new good checkpoint.
 
 `./scripts/demo cleanup` stops only the UI with matching PID/start-time/boot

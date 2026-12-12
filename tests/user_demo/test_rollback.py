@@ -90,6 +90,9 @@ class RollbackTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(r,'validate_candidate',new=AsyncMock()),patch('agent.user_demo.__main__.replace_config'),patch('agent.user_demo.__main__.systemctl',new=AsyncMock(return_value=1)) as start:
             with self.assertRaisesRegex(DemoFailure,'RESTART_FAILED'):await self.manager.rollback_config(a['action_id'],a['action_id'])
             start.assert_awaited_once();self.assertNotEqual(self.manager.snapshot()['state'],'verified')
+        self.assertTrue(self.manager.snapshot()['configuration_restored'])
+        self.assertTrue(self.manager.snapshot()['executed'])
+        self.assertFalse(self.manager.snapshot()['restart_succeeded'])
     async def test_expiry_during_validation(self):
         a=await self.propose()
         async def expire(data):self.manager.deadline=time.monotonic()-1
