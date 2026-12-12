@@ -5,7 +5,7 @@ Production handlers/security are reused; every action write is denied here.
 """
 import argparse
 from copy import deepcopy
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 import json
 from pathlib import Path
 import signal
@@ -50,7 +50,7 @@ def states():
     bad['recommendation']=dict(cause='configuration',summary='Cấu hình Nginx có lỗi, không qua kiểm tra cú pháp.',suggestion='Xem file, dòng và diff trước khi bạn quyết định khôi phục.')
     bad['extraction']=dict(file='<demo>/conf/nginx.conf',line=4,diagnostic=diagnostic,line_preview='events { worker_connectionz 64; }',log_matched=True,config_evidence_ids=['ev-ui-nginx.test.v1'],log_evidence_ids=['ev-ui-journal.user.v1'])
     bad['timeline']=timeline(r,log);bad['audit']['ai_text']='Nginx không nhận directive worker_connectionz; hãy đối chiếu với worker_connections.'
-    action=dict(action_id='a'*32,state='proposed',expires_at='2099-12-31T00:00:00Z',bad_sha256='b'*64,good_sha256='c'*64,
+    action=dict(action_id='a'*32,state='proposed',expires_at=(datetime.now(timezone.utc)+timedelta(seconds=120)).isoformat().replace('+00:00','Z'),bad_sha256='b'*64,good_sha256='c'*64,
                 diff='--- current/nginx.conf\n+++ validated-good/nginx.conf\n@@ -4 +4 @@\n-events { worker_connectionz 64; }\n+events { worker_connections 64; }',before=deepcopy(r),executed=False,cleanup_pending=False)
     diff=deepcopy(bad);diff['operation']='propose';diff['action']=deepcopy(action)
     running=deepcopy(bad);running.update(phase='running',audit=None,status=None,cleanup_pending=True)

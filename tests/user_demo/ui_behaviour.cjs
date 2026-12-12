@@ -97,10 +97,42 @@ await test('request error stays readable; no retry and controls recover',async()
   const h=harness(fixtures.normal,{error:'BUSY'});await h.ready();await h.click('direct');assert.match(h.text('status'),/Đang có tác vụ/);assert.equal(h.nodes.spinner.hidden,true);assert.equal(h.requests.filter(r=>r.method==='POST').length,1);
 });
 await test('open evidence survives model conclusion update',async()=>{
-  const h=harness();await h.ready();let first=h.nodes.timeline.children[1].children.find(e=>e.tagName==='details');first.open=true;const changed=structuredClone(fixtures.normal);changed.timeline.push({kind:'conclusion',text:'done',citations:[]});h.render(changed);first=h.nodes.timeline.children[1].children.find(e=>e.tagName==='details');assert.equal(first.open,true);
+  const h=harness();await h.ready();let first=h.nodes.timeline.children[0];first.open=true;const evidence=first.children[1].children.find(e=>e.tagName==='details');evidence.open=true;const changed=structuredClone(fixtures.normal);changed.timeline.push({kind:'conclusion',text:'done',citations:[]});h.render(changed);first=h.nodes.timeline.children[0];assert.equal(first.open,true);assert.equal(first.children[1].children.find(e=>e.tagName==='details').open,true);
 });
 await test('a new pending diagnosis does not show old findings',async()=>{
   const h=harness(fixtures.error);await h.ready();h.render({phase:'running',operation:'diagnose',results:{},timeline:[],cleanup_pending:true});assert.equal(h.nodes.advice.hidden,true);assert.equal(h.text('config-value'),'Chưa kiểm tra');
+});
+
+await test('countdown never shows a calendar date; expires even without a new poll',async()=>{
+ const h=harness(fixtures.diff);await h.ready();assert.match(h.text('expiry'),/^Còn [0-9]+:[0-9]{2} để duyệt$/);assert.doesNotMatch(h.text('expiry'),/2099|Hết hạn:/);
+ const expired=structuredClone(fixtures.diff);expired.action.expires_at='2020-01-01T00:00:00Z';h.render(expired);h.nodes.confirmation.value=expired.action.action_id;h.nodes.confirmation.oninput();assert.equal(h.text('expiry'),'Đã hết hạn');assert.equal(h.nodes.restore.disabled,true);
+});
+await test('manual paste uses ordinary input; exact match only, no approval side effect',async()=>{
+ const h=harness(fixtures.diff);await h.ready();assert.equal(h.nodes.confirmation.value,'');assert.doesNotMatch(script,/onpaste|clipboardData|navigator\.clipboard/);assert.match(html,/Tự nhập hoặc dán mã/);
+ h.nodes.confirmation.value=fixtures.diff.action.action_id+' ';h.nodes.confirmation.oninput();assert.equal(h.nodes.restore.disabled,true);
+ h.nodes.confirmation.value=fixtures.diff.action.action_id;h.nodes.confirmation.oninput();assert.equal(h.nodes.restore.disabled,false);assert.equal(h.requests.filter(r=>r.method==='POST').length,0);
+});
+await test('successful postcheck sits directly below advice; unknown is not success',async()=>{
+ const h=harness(fixtures.approved);await h.ready();assert.equal(h.text('recommendation'),'Đã khôi phục thành công');assert.equal(h.nodes.extraction.hidden,true);
+ assert.ok(html.indexOf('id="advice"')<html.indexOf('id="comparison-panel"'));assert.ok(html.indexOf('id="comparison-panel"')<html.indexOf('id="ai"'));
+ for(const state of ['verification_incomplete','execution_unknown','restart_failed']){const s=structuredClone(fixtures.approved);s.action.state=state;h.render(s);assert.notEqual(h.text('recommendation'),'Đã khôi phục thành công');}
+ const pending=structuredClone(fixtures.approved);pending.cleanup_pending=true;h.render(pending);assert.notEqual(h.text('recommendation'),'Đã khôi phục thành công');
+});
+await test('journal/error log counts are separate; unreadable never becomes zero',async()=>{
+ const h=harness();await h.ready();assert.equal(h.text('log-value'),'Journal: 2 dòng · Error log: 0 dòng');h.render(fixtures.insufficient);assert.equal(h.text('log-value'),'Journal: không đọc được · Error log: 0 dòng');
+});
+await test('one collapsed row per call; no duplicated question or dropped postchecks',async()=>{
+ const h=harness();await h.ready();assert.equal(h.nodes.timeline.children.length,fixtures.normal.timeline.filter(t=>t.kind==='tool').length);
+ for(const row of h.nodes.timeline.children){assert.equal(row.tagName,'details');assert.equal(row.open,false);assert.equal(row.children[0].tagName,'summary');assert.doesNotMatch(row.children[0].textContent,/MCP tools|Nguồn:/);}
+ const after=structuredClone(fixtures.normal);after.timeline.push({...structuredClone(after.timeline[1]),stage:'after_restore'});h.render(after);assert.equal(h.nodes.timeline.children.length,6);assert.match(h.nodes.timeline.children[5].textContent,/Hậu kiểm/);
+});
+await test('test banner belongs only to the isolated fixture handler',async()=>{
+ assert.doesNotMatch(html,/TEST GIAO DIỆN|fixture-label/);assert.match(fs.readFileSync(path.join(root,'tests/user_demo/ui_preview.py'),'utf8'),/TEST GIAO DIỆN/);
+});
+
+await test('fresh diagnosis cannot inherit an old successful rollback label/table',async()=>{
+ const h=harness(fixtures.approved);await h.ready();assert.equal(h.text('recommendation'),'Đã khôi phục thành công');assert.match(h.text('log-value'),/Error log: chưa đọc/);
+ const next=structuredClone(fixtures.error);next.action=structuredClone(fixtures.approved.action);h.render(next);assert.notEqual(h.text('recommendation'),'Đã khôi phục thành công');assert.equal(h.nodes['comparison-panel'].hidden,true);assert.equal(h.nodes.extraction.hidden,false);
 });
 console.log(count+' frontend checks PASS; fake HTTP/DOM only, no real actions.');
 })().catch(error=>{console.error(error);process.exitCode=1;});

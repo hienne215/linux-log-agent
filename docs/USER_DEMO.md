@@ -9,8 +9,8 @@ The desktop page contains a status bar, a question with **Hỏi AI** and
 **Đọc trực tiếp · không AI**, application advice, a labelled timeline, optional
 AI explanation, rollback and a before/after table. File/line and suggested handling are labelled as application output; AI
 explanation is separate. The timeline labels **AI chọn** / **Ứng dụng thêm** from the actual origin;
-this fast demo normally uses application-owned reads. Evidence IDs and raw logs
-are in expandable details. Metadata/hashes and links to the retained legacy
+this fast demo normally uses application-owned reads. Each timeline row represents one actual call and is collapsed initially; evidence IDs, source details and raw logs
+are inside it. Journal and private error-log counts are reported separately; an unreadable source is never shown as zero. Metadata/hashes and links to the retained legacy
 port-8765 features are under **Nâng cao**; the existing backend/VM confirmation
 flow is unchanged. Results survive a page reload while the web process remains
 alive; restarting that process is not durable session persistence. Confirmation
@@ -39,13 +39,13 @@ Application extraction, advice and AI output remain separate in UI/reports.
    This operator-only command edits the demo file and sends one restart; the
    failed restart is intentional. Ask: “Vì sao Nginx demo không chạy?”
 4. Inspect actual error location, check-config and log evidence; open the redacted
-   diff with **Xem bản khôi phục**. Type the exact fresh action ID yourself.
+   diff with **Xem bản khôi phục**. Type or paste the exact fresh action ID yourself; it is never prefilled.
    Approval is valid for 120 seconds and bound to both bad/good SHA-256 hashes.
    Any changed file, expired ID, failed candidate test or absent checkpoint rejects
    the write. The bad version is fsynced to history before atomic replacement.
 5. Press **Duyệt & khôi phục** once. **Hủy đề xuất** rejects a pending
    proposal without writing config. The restore button stays disabled until the
-   exact action ID is typed and the proposal has not expired. Check the before/after table: actual syntax, service and
+   exact action ID is entered and the proposal has not expired. The approval form shows a live countdown, not a calendar date. Check the before/after table below the application advice: actual syntax, service and
    marked HTTP 200. Do not resend an unknown execution. If config replacement succeeded but restart or verification failed, the UI explicitly says config was changed; `executed=true` is not `repair verified`. The bad backup remains available. `./scripts/demo reset`
    explicitly restores healthy demo config/backend, saving a new good checkpoint.
 
