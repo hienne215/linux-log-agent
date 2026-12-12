@@ -232,6 +232,14 @@ requires a successful config check with `valid=false`, not nullable/error data.
 Checkpoint metadata must have a timezone-aware UTC timestamp. This is a bounded
 config/service/loopback check, not proof of semantic root cause or general repair.
 
+Browser requests have an eight-second response deadline. If the connection is
+lost, the page keeps already-observed evidence, clears the typed confirmation
+and disables operations across all tabs. It polls state with at most one pending
+demo-state read; it never resends a write. Reconnection restores controls even
+when the saved result is unchanged. If the server has restarted and rotated its
+page token, press F5 to load the new session; approval is never renewed for you.
+Aborting a browser request does not prove that the server cancelled its operation.
+
 ## UI regression and screenshots (no real approval)
 
 ```bash

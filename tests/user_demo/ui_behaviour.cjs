@@ -33,10 +33,10 @@ function harness(initial=fixtures.normal,options={}){
   for(const id of ['diagnose','direct','propose','restore','reject'])nodes[id].tagName='button';
   nodes['system-target'].value='local';nodes['system-scope'].value='all';
   let server=structuredClone(initial),release;
-  const requests=[];
-  const context={console,Date,JSON,Math,Set,Object,Error,
+  const requests=[],timers=new Map();let timerId=0;
+  const context={console,Date,JSON,Math,Set,Object,Error,AbortController,
     document:{getElementById(id){assert.ok(nodes[id],'unknown id '+id);return nodes[id];},createElement:tag=>new Element(tag)},
-    setInterval(){},setTimeout(){},URL:{createObjectURL(){return 'blob:test';},revokeObjectURL(){}},
+    setInterval(){},setTimeout(fn){const id=++timerId;timers.set(id,fn);return id;},clearTimeout(id){timers.delete(id);},URL:{createObjectURL(){return 'blob:test';},revokeObjectURL(){}},
     async fetch(url,init={}){
       const method=init.method||'GET';requests.push({url,method,body:init.body?JSON.parse(init.body):null});
       if(method==='POST'&&options.hold)await new Promise(resolve=>{release=resolve;});
@@ -49,7 +49,7 @@ function harness(initial=fixtures.normal,options={}){
     render(s){context.__fixture=structuredClone(s);server=structuredClone(s);vm.runInContext('render(__fixture)',context);},
     async click(id){return nodes[id].onclick();},
     release(){assert.ok(release,'no pending request');release();},
-    text(id){return nodes[id].textContent;}};
+    text(id){return nodes[id].textContent;},expireRequests(){for(const fn of [...timers.values()])fn();},pendingTimers(){return timers.size;}};
 }
 let count=0;
 async function test(name,run){await run();count++;console.log('PASS '+name);}
@@ -209,6 +209,43 @@ await test('old verified snapshot is not presented as a fresh recovery',async()=
 });
 await test('interrupted and unsaved state have readable errors, no retry',async()=>{
  for(const code of ['SESSION_INTERRUPTED','RECOVERY_REQUIRED','STATE_SAVE_FAILED']){const h=harness({...fixtures.normal,phase:'error',error:code});await h.ready();assert.doesNotMatch(h.text('status'),/Mã lỗi:/);assert.equal(h.requests.filter(r=>r.method==='POST').length,0);}
+});
+await test('lost connection locks restore and recovers even when saved state is unchanged',async()=>{
+ const h=harness(fixtures.diff);await h.ready();h.nodes.confirmation.value=fixtures.diff.action.action_id;h.nodes.confirmation.oninput();assert.equal(h.nodes.restore.disabled,false);
+ const fetch=h.context.fetch;h.context.fetch=async()=>{throw Error('offline')};await vm.runInContext('poll()',h.context);
+ assert.equal(h.nodes.restore.disabled,true);assert.equal(h.nodes.direct.disabled,true);assert.equal(h.nodes.spinner.hidden,true);assert.match(h.text('status'),/Mất kết nối/);
+ await h.click('restore');assert.equal(h.requests.filter(r=>r.method==='POST').length,0);
+ h.context.fetch=fetch;await vm.runInContext('poll()',h.context);assert.doesNotMatch(h.text('status'),/Mất kết nối/);assert.equal(h.nodes.direct.disabled,false);assert.equal(h.nodes.confirmation.value,'');assert.equal(h.nodes.restore.disabled,true);
+});
+await test('slow polling has one owner and never overlaps state reads',async()=>{
+ const h=harness();await h.ready();const fetch=h.context.fetch;let release,reads=0;
+ h.context.fetch=async(...args)=>{reads++;await new Promise(resolve=>{release=resolve});return fetch(...args)};
+ const first=vm.runInContext('poll()',h.context);await vm.runInContext('poll()',h.context);assert.equal(reads,1);release();await first;
+});
+await test('hung state request times out, retains evidence and releases polling owner',async()=>{
+ const h=harness(fixtures.error);await h.ready();const fetch=h.context.fetch;
+ h.context.fetch=async(url,init)=>new Promise((resolve,reject)=>init.signal.addEventListener('abort',()=>reject(Error('timeout')),{once:true}));
+ const pending=vm.runInContext('poll()',h.context);assert.equal(h.pendingTimers(),1);h.expireRequests();await pending;
+ assert.equal(h.pendingTimers(),0);assert.equal(h.nodes.direct.disabled,true);assert.match(h.text('location'),/dòng 4/);
+ h.context.fetch=fetch;await vm.runInContext('poll()',h.context);assert.equal(h.nodes.direct.disabled,false);assert.equal(h.pendingTimers(),0);
+});
+await test('unconfirmed restore is never replayed after connection recovers',async()=>{
+ const h=harness(fixtures.diff);await h.ready();h.nodes.confirmation.value=fixtures.diff.action.action_id;h.nodes.confirmation.oninput();const fetch=h.context.fetch;
+ h.context.fetch=async(url,init)=>{if(init.method==='POST'){await fetch(url,init);throw Error('response lost after dispatch')}return fetch(url,init)};
+ await h.click('restore');await h.ready();assert.equal(h.requests.filter(r=>r.method==='POST').length,1);assert.equal(h.nodes.restore.disabled,true);assert.match(h.text('status'),/có thể đã được nhận/);
+ h.context.fetch=fetch;await vm.runInContext('poll()',h.context);assert.equal(h.nodes.confirmation.value,'');assert.equal(h.nodes.restore.disabled,true);assert.equal(h.requests.filter(r=>r.method==='POST').length,1);
+});
+await test('connection loss also locks system, records and VM operations',async()=>{
+ const responses=hubResponses();responses['/api/system/history']=[{id:'a'.repeat(32),at:'2026-12-12T10:00:00Z',target:'laptop',tools:['disk_usage']}];
+ const h=harness(fixtures.normal,{responses});await h.ready();await h.click('tab-system');await h.ready();await h.click('tab-records');await h.ready();assert.equal(h.nodes['record-save'].disabled,false);
+ h.context.fetch=async()=>{throw Error('offline')};await vm.runInContext('poll()',h.context);
+ for(const id of ['system-run','system-stop','record-save','record-compare','vm-open','vm-refresh','vm-verify'])assert.equal(h.nodes[id].disabled,true,id);
+ await h.click('record-save');await h.click('vm-open');await h.click('system-run');assert.equal(h.requests.filter(r=>r.method==='POST').length,0);
+});
+await test('new server token requires explicit page reload and never renews approval',async()=>{
+ const h=harness(fixtures.diff);await h.ready();h.nodes.confirmation.value=fixtures.diff.action.action_id;
+ h.context.fetch=async()=>({ok:false,json:async()=>({error:'TOKEN_REQUIRED'})});await vm.runInContext('poll()',h.context);
+ assert.match(h.text('status'),/Tải lại trang/);assert.equal(h.nodes.restore.disabled,true);assert.equal(h.nodes.confirmation.value,'');assert.equal(h.requests.filter(r=>r.method==='POST').length,0);
 });
 console.log(count+' frontend checks PASS; fake HTTP/DOM only, no real actions.');
 })().catch(error=>{console.error(error);process.exitCode=1;});
