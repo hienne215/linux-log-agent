@@ -45,13 +45,17 @@ Ask the web UI: “Why did the demo stop? Explain the configuration error.”
 Actual `nginx -t`, user journal, service status, HTTP and the private error-log tail
 appear before the optional AI explanation. File/line and suggested handling are
 labelled **application extraction/advice**, never model accuracy.
-The page shows four concise results: service, syntax, HTTP and logs.
+The desktop page groups service/syntax/HTTP/log results in one status bar.
+It shows application advice and a labelled tool timeline, with evidence behind disclosures.
 Click **Xem bản khôi phục**, inspect the redacted diff, and **type the action
 ID yourself**. Press **Duyệt & khôi phục** once to restore, or
 **Hủy đề xuất** to cancel without writing. Observe fresh config/service/HTTP
 results. Model failure, invalid citations or its 14-second request deadline do not
-remove the application evidence/advice. No model retry or mock fallback is used. Uncheck **Thêm diễn giải AI** for
-evidence-only checks. Details and evidence IDs stay collapsed until requested.
+remove the application evidence/advice. No model retry or mock fallback is used. Use **Đọc trực tiếp · không AI** for
+evidence-only checks, or **Hỏi AI** for the optional explanation. The **Nâng cao** tab keeps metadata/hashes and links to the unchanged legacy
+port-8765 UI (11 checks, incidents/comparison and VM action workflow).
+The demo does not merge those backend APIs or open a VM automatically.
+Details and evidence IDs stay collapsed until requested.
 The report download switches to the fresh postcheck after a restore. A pending
 cleanup blocks another operation; it is not converted into success.
 

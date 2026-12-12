@@ -5,10 +5,16 @@
 Real user-systemd Nginx, real `nginx -t`, actual user journal and a bounded private
 Nginx error-log tail, marked loopback HTTP and official MCP SDK 2.3.0 stdio.
 Four canonical **read-only** MCP calls run once each under application policy.
-The initial page contains one question, one check button and four concise status
-cards. File/line and suggested handling are labelled as application output; AI
-explanation is separate. Logs, tool names, evidence IDs and hashes are in
-expandable details. The restore form appears only after an explicit proposal.
+The desktop page contains a status bar, a question with **Hỏi AI** and
+**Đọc trực tiếp · không AI**, application advice, a labelled timeline, optional
+AI explanation, rollback and a before/after table. File/line and suggested handling are labelled as application output; AI
+explanation is separate. The timeline labels **AI chọn** / **Ứng dụng thêm** from the actual origin;
+this fast demo normally uses application-owned reads. Evidence IDs and raw logs
+are in expandable details. Metadata/hashes and links to the retained legacy
+port-8765 features are under **Nâng cao**; the existing backend/VM confirmation
+flow is unchanged. Results survive a page reload while the web process remains
+alive; restarting that process is not durable session persistence. Confirmation
+text is deliberately never restored or filled automatically. The restore form appears only after an explicit proposal.
 Results are timestamped snapshots; press check to refresh after an external edit.
 
 One additional local application file read is labelled separately; it is not
@@ -86,7 +92,7 @@ therefore diagnoses a real missing private file, not `/etc` access.
 Evidence appears incrementally. Application advice is immediately usable without
 AI. Failure, invalid output/citations, warmup failure or model deadline are shown
 as **no valid AI explanation**, not silently converted to a model success. You can
-uncheck **Thêm diễn giải AI** and press **Kiểm tra Nginx**. A second AI request is never sent
+press **Đọc trực tiếp · không AI**. A second AI request is never sent
 as an automatic retry. Model timeout/worker termination does not prove Ollama
 backend inference stopped. Four SDK calls and one file read are app-selected;
 there is no AI tool-selection accuracy metric in this fast demo.
@@ -119,3 +125,23 @@ beforehand. Review actual model text against that protocol independently. Do not
 count application-extracted file/line, citation resolution or pytest PASS as AI
 semantic correctness. Source code, tests and fixtures are versioned; live outputs
 and personal paths are not submission source.
+
+## UI regression and screenshots (no real approval)
+
+```bash
+.venv/bin/python -B -m pytest tests/user_demo tests/test_web_ui.py -q -p no:cacheprovider
+node tests/user_demo/ui_behaviour.cjs
+```
+
+The frontend checks require an existing Node.js installation, no npm packages.
+`tests/user_demo/ui_preview.py` can serve labelled fixture-only pages for visual
+checks: normal, error, running AI, diff, approved/postcheck, insufficient and
+expired. It never calls Ollama, MCP or systemd and denies every action write.
+An approved fixture screenshot is not evidence of real human approval or recovery.
+
+```bash
+.venv/bin/python -B tests/user_demo/ui_preview.py --page src/agent/user_demo/ui.html --output /tmp/lla-ui-UNIQUE
+```
+
+Use the printed loopback URLs for screenshots. Ctrl+C closes all preview servers.
+The output directory must be new and is separate from production state.
