@@ -83,7 +83,8 @@ class WebTests(unittest.TestCase):
     def test_restore_refreshes_summary_without_reusing_old_ai_or_error(self):
         from unittest.mock import AsyncMock
         self.owner.state.update(timeline=[],extraction={'line':4},ai_requested=True,recommendation={'cause':'configuration'})
-        after=dict(check_config=dict(status='ok',data=dict(valid=True),evidence=[]),service_status=dict(data=dict(active_state='active'),evidence=[]),verify_fix=dict(data=dict(overall_result='pass'),evidence=[]))
+        from test_verification import sample
+        after=dict(check_config=dict(status='ok',data=dict(valid=True),evidence=[]),service_status=dict(status='ok',data=dict(active_state='active'),evidence=[]),verify_fix=sample())
         result=dict(state='verified',report='reports/postcheck.md',after=after,cleanup_pending=False)
         with patch.object(self.owner.rollback,'rollback_config',new=AsyncMock(return_value=result)),patch('agent.cli.report_store.read_report',return_value='fresh verification'):
             self.owner._work('restore',dict(action_id='a'*32,confirmation='a'*32))

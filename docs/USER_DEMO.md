@@ -124,6 +124,12 @@ Do not write credentials into the demo config. Diff/context are redacted; ambigu
 redaction fails closed. External includes/files, real system config, external
 upstreams, valid alternate listening ports, arbitrary shell/dynamic modules remain
 outside scope and can be rejected by safety admission instead of `nginx -t`.
+The service precheck captures the actual bounded/redacted `nginx -t` diagnostic
+and relays it to its own stderr from the service parent, so a fast child in the
+PID sandbox need not be the journal writer. It runs once and does not invent a
+log when the check fails to run. Journal attribution/availability is still read
+from the real source; an absent matching record remains explicitly insufficient.
+
 The only admitted upstream is `127.0.0.1:8081`; private missing includes are allowed
 only when they do not exist (no arbitrary file reads). The missing-include case
 therefore diagnoses a real missing private file, not `/etc` access.
@@ -216,7 +222,14 @@ Recovery is labelled verified only when fresh config syntax is valid and the
 canonical health result contains exactly one `service_active` and one
 `http_health` check, each with matching source/unit/timestamps and existing,
 unique evidence references. The aggregate must agree with those checks and be
-`pass`; partial/error/unknown results cannot certify recovery. This is a bounded
+`pass`; partial/error/unknown results cannot certify recovery. The application
+recommendation uses this same evidence-backed gate before saying the demo is
+healthy. A historical 502 log alone cannot override the later HTTP observation;
+a 502 conclusion requires fresh HTTP-source evidence. Earlier inactive state is
+not treated as current failure when the later two-check verification passes.
+Neither the model nor application silently retries a write. A proposed restore
+requires a successful config check with `valid=false`, not nullable/error data.
+Checkpoint metadata must have a timezone-aware UTC timestamp. This is a bounded
 config/service/loopback check, not proof of semantic root cause or general repair.
 
 ## UI regression and screenshots (no real approval)

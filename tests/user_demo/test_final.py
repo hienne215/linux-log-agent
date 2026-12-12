@@ -8,7 +8,12 @@ from agent.user_demo.faults import cases,bytes_for
 
 class AdviceTests(unittest.TestCase):
     def result(self,valid=True,active='active',http='pass'):
-        return dict(check_config=dict(status='ok',data=dict(valid=valid),evidence=[]),service_status=dict(data=dict(active_state=active),evidence=[]),verify_fix=dict(data=dict(overall_result=http),evidence=[]))
+        from test_verification import sample
+        health=sample()
+        health['data']['overall_result']=http
+        health['data']['checks'][1]['result']=http
+        if http=='fail':health['evidence'][1]['excerpt']='HEAD http://127.0.0.1:8080/; status=502; instance_marker=true'
+        return dict(check_config=dict(status='ok',data=dict(valid=valid),evidence=[]),service_status=dict(status='ok',data=dict(active_state=active),evidence=[]),verify_fix=health)
     def test_missing_evidence_not_healthy_or_write(self):
         r=recommend({});self.assertEqual(r['cause'],'insufficient');self.assertFalse(r['executed'])
     def test_config_failure_first_not_stale_upstream(self):
@@ -16,7 +21,7 @@ class AdviceTests(unittest.TestCase):
         self.assertEqual(r['cause'],'configuration')
     def test_actual_502_and_upstream_required_not_status_alone(self):
         for text,expected in [('status=502;', 'healthy'),('status=502; connect() failed upstream','backend_unavailable')]:
-            self.assertEqual(recommend(self.result(),dict(evidence=[dict(evidence_id='e',excerpt=text)]))['cause'],expected)
+            self.assertEqual(recommend(self.result(http='pass' if expected=='healthy' else 'fail'),dict(evidence=[dict(evidence_id='e',excerpt=text)]))['cause'],expected)
     def test_stopped_not_assumed_configuration_problem(self):self.assertEqual(recommend(self.result(active='inactive',http='unknown'))['cause'],'service_stopped')
     def test_faults_are_distinct_and_template_sensitive(self):
         values=[bytes_for(c[0])[0] for c in cases()];self.assertGreaterEqual(len(set(values)),8)

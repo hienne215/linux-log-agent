@@ -144,6 +144,15 @@ def serve():
         if os.geteuid()==0:raise DemoFailure('ROOT_DENIED')
         if sys.argv[1:] not in ([],['--test']):raise DemoFailure('INVALID_OPERATION')
         allowed(ready())
+        if sys.argv[1:]==['--test']:
+            # Relay actual bounded/redacted nginx -t stderr from the stable
+            # service parent. A fast PID-namespace child may exit before journal
+            # credentials are attributed. Do not manufacture or retry a check.
+            import asyncio
+            from .collect import config
+            data,_=asyncio.run(config())
+            print(data['message'],file=sys.stderr,flush=True)
+            return 0 if data['valid'] else 1
         os.execve('/usr/bin/bwrap',sandbox(test=sys.argv[1:]==['--test']),{'PATH':'/usr/bin:/bin','LANG':'C.UTF-8'})
     except Exception:
         print('USER_DEMO_START_DENIED',file=sys.stderr);return 2

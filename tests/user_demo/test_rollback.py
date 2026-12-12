@@ -17,7 +17,7 @@ class RollbackTests(unittest.IsolatedAsyncioTestCase):
         record=dict(version=1,unit='lla-nginx-demo.service',at='2026-12-11T00:00:00Z',config_sha256=digest(self.good),copy=self.copy,
             http=[dict(excerpt='status=200; instance_marker=true')],nginx_test=[dict(excerpt='hash; exit=0\nsyntax is ok')])
         exclusive(self.root/'history'/('checkpoint-'+'b'*32+'.json'),json.dumps(record).encode())
-        self.manager=r.Rollback();self.before=dict(check_config=dict(data=dict(valid=False)))
+        self.manager=r.Rollback();self.before=dict(check_config=dict(status='ok',data=dict(valid=False)))
         self.read=patch('agent.user_demo.session.diagnose',new=AsyncMock(return_value=(Report('limited'),self.before,dict(cleanup_pending=False))));self.read.start();self.addCleanup(self.read.stop)
         p=patch('agent.user_demo.__main__.deployment');p.start();self.addCleanup(p.stop)
     async def propose(self):return await self.manager.propose()

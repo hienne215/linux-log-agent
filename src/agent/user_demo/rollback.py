@@ -50,6 +50,7 @@ def good_checkpoint():
                     or not any('status=200; instance_marker=true' in x['excerpt'] for x in record['http'])
                     or not any('exit=0\n' in x['excerpt'] for x in record['nginx_test'])):continue
             at=datetime.fromisoformat(record['at'].replace('Z','+00:00'))
+            if at.tzinfo is None or at.utcoffset()!=timedelta(0):continue
             items.append((at,value,record))
         except (OSError,ValueError,KeyError,TypeError,DemoFailure):continue
     if not items:raise DemoFailure('NO_VALIDATED_GOOD_CONFIG')
@@ -141,7 +142,8 @@ class Rollback:
             report,results,audit=await diagnose('Operator evidence before rollback',direct=True)
             if report.cleanup_pending or audit['cleanup_pending']:raise DemoFailure('CLEANUP_PENDING')
             if digest(ready())!=digest(bad):raise DemoFailure('CONFIG_CHANGED')
-            if results.get('check_config',{}).get('data',{}).get('valid') is not False:
+            config=results.get('check_config',{})
+            if config.get('status')!='ok' or (config.get('data') or {}).get('valid') is not False:
                 raise DemoFailure('NO_CONFIRMED_CONFIG_FAILURE')
             self.action=dict(action_id=uuid4().hex,tool='rollback_config',state='proposed',unit='lla-nginx-demo.service',
                 bad_sha256=digest(bad),good_sha256=digest(good),checkpoint_at=checkpoint['at'],
@@ -184,7 +186,7 @@ class Rollback:
                 path=save_report('rollback-'+self.action['action_id']+'.md',artifact,parent_path=ROOT)
                 from .verification import recovery_passed
                 passed=recovery_passed(results)
-                self.action.update(state='verified' if passed and not report.cleanup_pending else 'verification_incomplete',
+                self.action.update(state='verified' if passed and not (report.cleanup_pending or audit['cleanup_pending']) else 'verification_incomplete',
                     executed=True,after=results,cleanup_pending=report.cleanup_pending or audit['cleanup_pending'],
                     verification_scope='Config syntax + user service + marked HTTP loopback only; not general repair proof.',report=str(path))
                 self.record('verification');return self.snapshot()

@@ -5,6 +5,7 @@ import re
 import stat
 from .profile import ROOT,DemoFailure
 from .collect import ev,safe
+from .verification import recovery_passed
 
 
 def read_error_log():
@@ -53,23 +54,27 @@ def read_error_log():
 def recommend(results,log=None):
     """Rules name only observed causes. Nothing here writes files or restarts."""
     config=results.get('check_config',{});service=results.get('service_status',{})
-    checks=results.get('verify_fix',{}).get('data') or {}
+    health=results.get('verify_fix',{})
+    checks=(health.get('data') or {}) if health.get('status') in ('ok','partial') else {}
+    http_502=any(e['source'].endswith('http.loopback.v1') and 'status=502;' in e['excerpt']
+                 for e in health.get('evidence',[]) if health.get('status') in ('ok','partial'))
     texts=[e['excerpt'] for r in (*results.values(),log or {}) for e in r.get('evidence',[])]
     joined='\n'.join(texts).lower()
-    refs=[e['evidence_id'] for r in (*results.values(),log or {}) for e in r.get('evidence',[])]
-    data=config.get('data') or {};state=service.get('data') or {}
+    refs=list(dict.fromkeys(e['evidence_id'] for r in (*results.values(),log or {}) for e in r.get('evidence',[])))
+    fresh_health=recovery_passed(results)
+    data=config.get('data') or {};state=(service.get('data') or {}) if service.get('status')=='ok' else {}
     cause='insufficient';title='Chưa đủ bằng chứng';action='Đọc chi tiết bằng chứng; không suy đoán hoặc tự sửa.'
     if config.get('status')=='ok' and data.get('valid') is False:
         cause='configuration';title='Cấu hình Nginx có lỗi, không qua kiểm tra cú pháp.'
         action='Đối chiếu dòng lỗi và diff; bạn có thể đề xuất khôi phục bản tốt, rồi tự gõ mã để duyệt.'
-    elif data.get('valid') is True:
+    elif config.get('status')=='ok' and data.get('valid') is True:
         if 'address already in use' in joined and '127.0.0.1:8080' in joined and checks.get('overall_result')!='pass':
-            cause='port_conflict';title='Cổng 8080 đang bị chiếm; Nginx demo không thể sử dụng cổng này.'
+            cause='port_conflict';title='Log ghi nhận Nginx demo không sử dụng được cổng 8080 vì cổng bị chiếm.'
             action='Kiểm tra tiến trình giữ cổng; chỉ dừng tiến trình demo do bạn tạo. Rollback cấu hình không giải quyết cổng bị chiếm.'
-        elif 'status=502;' in joined and 'connect() failed' in joined and 'upstream' in joined:
+        elif http_502 and 'connect() failed' in joined and 'upstream' in joined:
             cause='backend_unavailable';title='Nginx trả HTTP 502; log ghi không kết nối được backend.'
             action='Kiểm tra backend demo 127.0.0.1:8081. Không khẳng định lỗi cú pháp hoặc tự khởi động backend.'
-        elif state.get('active_state') in ('inactive','failed'):
+        elif state.get('active_state') in ('inactive','failed') and not fresh_health:
             cause='service_stopped';title='Dịch vụ demo đang dừng hoặc khởi động thất bại; cấu hình hợp lệ.'
             action='Kiểm tra log trước khi bạn khởi động instance demo; không tự suy ra nguyên nhân dừng.'
         elif sum('[error]' in text.lower() for text in texts)>=3:
@@ -80,7 +85,7 @@ def recommend(results,log=None):
             if any(re.search(r'open\(\).*failed \(2: No such file or directory\).*request: "(?:GET|HEAD) /',text,re.I) for text in texts):
                 title='Error log ghi nhận tệp web được yêu cầu không tồn tại; cấu hình qua nginx -t.'
                 action='Đối chiếu URL và tệp nội dung được yêu cầu; chưa có bằng chứng phải khôi phục cấu hình.'
-        elif checks.get('overall_result')=='pass':
+        elif fresh_health:
             cause='healthy';title='Nginx demo đang chạy; cấu hình hợp lệ và HTTP phản hồi tốt.'
             action='Chưa cần khôi phục. Kết quả chỉ áp dụng cho instance demo.'
     return dict(origin='application',label='Ứng dụng đề xuất (không phải AI)',cause=cause,
