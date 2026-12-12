@@ -8,6 +8,9 @@ from pathlib import PurePosixPath
 import threading
 from urllib.parse import urlsplit
 from agent.web import Handler as GuardedHandler,LocalServer,WebError
+from agent.cli.report_store import StoreError
+from agent.web_actions import ActionError
+from .system_tools import SystemTools
 from .profile import DemoFailure,UNIT,ROOT
 from .rollback import Rollback,operation_lock
 from .session import diagnose
@@ -118,11 +121,19 @@ class Handler(GuardedHandler):
             if self.path=='/':
                 page=files('agent.user_demo').joinpath('ui.html').read_text().replace('__NONCE__',self.server.token)
                 self._reply(200,page.encode(),'text/html; charset=utf-8')
-            elif self.path=='/api/state':self._reply(200,self.server.owner.snapshot())
+            elif self.path=='/api/state':
+                state=self.server.owner.snapshot();state['other_busy']=self.server.tools.busy
+                self._reply(200,state)
+            elif self.path.startswith(('/api/system/', '/api/vm/')):
+                status,value,download=self.server.tools.get(self.path)
+                self._reply(status,value.encode() if download else value,
+                    'text/markdown; charset=utf-8' if download else 'application/json; charset=utf-8',download=download)
             elif self.path=='/api/report' and self.server.owner.report:
                 self._reply(200,self.server.owner.report.encode(),'text/markdown; charset=utf-8',download=True)
             else:raise WebError('NOT_FOUND',404)
         except WebError as e:self._reply(e.status,dict(error=e.code))
+        except ActionError as e:self._reply(400,dict(error=e.code))
+        except (ValueError,StoreError):self._reply(400,dict(error='WORKFLOW_FAILED'))
     def do_POST(self):
         try:
             self._guard(api=True)
@@ -132,21 +143,34 @@ class Handler(GuardedHandler):
                 raise WebError('INVALID_REQUEST')
             from agent.llm.async_adapter import _decode
             body=_decode(self.rfile.read(int(lengths[0])))
+            if self.path.startswith(('/api/system/', '/api/vm/')):
+                status,value=self.server.tools.post(self.path,body);self._reply(status,value);return
             routes={'/api/diagnose':'diagnose','/api/propose':'propose','/api/restore':'restore','/api/reject':'reject'}
             if self.path not in routes:raise WebError('NOT_FOUND',404)
+            self.server.tools.require_idle()
             self.server.owner.start(routes[self.path],body);self._reply(202,dict(accepted=True))
         except WebError as e:self._reply(e.status,dict(error=e.code))
+        except ActionError as e:self._reply(400,dict(error=e.code))
+        except (ValueError,StoreError):self._reply(400,dict(error='WORKFLOW_FAILED'))
         except Exception:self._reply(400,dict(error='INVALID_REQUEST'))
 
 
 class Server(LocalServer):
-    def __init__(self,port,owner):
-        # Reuse existing loopback Host/Origin/token/CSP implementation, not VM actions.
+    def __init__(self,port,owner,*,tools=None):
+        # Reuse existing loopback guards; action ownership remains in SystemTools.
         from http.server import HTTPServer
         import secrets
-        self.owner=owner;self.token=secrets.token_hex(32)
+        self.owner=owner;self.tools=SystemTools(owner) if tools is None else tools
+        self._owners_closed=False;self.token=secrets.token_hex(32)
         HTTPServer.__init__(self,('127.0.0.1',port),Handler)
         self.authority='127.0.0.1:'+str(self.server_port);self.origin='http://'+self.authority
+
+    def server_close(self):
+        super().server_close()
+        if not self._owners_closed:
+            self._owners_closed=True
+            try:self.owner.close()
+            finally:self.tools.close()
 
 
 def main(port=8766):
@@ -180,5 +204,5 @@ def main(port=8766):
     old=signal.signal(signal.SIGTERM,lambda *_:threading.Thread(target=server.shutdown).start())
     try:server.serve_forever(poll_interval=.2)
     except KeyboardInterrupt:pass
-    finally:server.server_close();owner.close();signal.signal(signal.SIGTERM,old);(ROOT/'run/web-owner.json').unlink(missing_ok=True)
+    finally:server.server_close();signal.signal(signal.SIGTERM,old);(ROOT/'run/web-owner.json').unlink(missing_ok=True)
     return 0

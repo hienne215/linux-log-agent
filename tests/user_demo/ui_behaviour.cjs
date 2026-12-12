@@ -31,6 +31,7 @@ class Element {
 function harness(initial=fixtures.normal,options={}){
   const nodes=Object.fromEntries(ids.map(id=>[id,new Element('div',id)]));
   for(const id of ['diagnose','direct','propose','restore','reject'])nodes[id].tagName='button';
+  nodes['system-target'].value='local';nodes['system-scope'].value='all';
   let server=structuredClone(initial),release;
   const requests=[];
   const context={console,Date,JSON,Math,Set,Object,Error,
@@ -40,7 +41,7 @@ function harness(initial=fixtures.normal,options={}){
       const method=init.method||'GET';requests.push({url,method,body:init.body?JSON.parse(init.body):null});
       if(method==='POST'&&options.hold)await new Promise(resolve=>{release=resolve;});
       if(method==='POST'&&options.error)return {ok:false,json:async()=>({error:options.error})};
-      return {ok:true,json:async()=>method==='POST'?{accepted:true}:structuredClone(server)};
+      return {ok:true,json:async()=>method==='POST'?{accepted:true}:structuredClone(options.responses?.[url]??server)};
     }};
   vm.createContext(context);vm.runInContext(script,context);
   return {nodes,requests,context,
@@ -133,6 +134,51 @@ await test('test banner belongs only to the isolated fixture handler',async()=>{
 await test('fresh diagnosis cannot inherit an old successful rollback label/table',async()=>{
  const h=harness(fixtures.approved);await h.ready();assert.equal(h.text('recommendation'),'Đã khôi phục thành công');assert.match(h.text('log-value'),/Error log: chưa đọc/);
  const next=structuredClone(fixtures.error);next.action=structuredClone(fixtures.approved.action);h.render(next);assert.notEqual(h.text('recommendation'),'Đã khôi phục thành công');assert.equal(h.nodes['comparison-panel'].hidden,true);assert.equal(h.nodes.extraction.hidden,false);
+});
+
+const systemChecks=[['service','service_status'],['health','verify_fix'],['disk','disk_usage'],['ports','listening_ports'],['failed','list_failed_units'],['journal','query_journal'],['search','search_log'],['oom','memory_oom_events'],['auth','failed_logins'],['anomaly','detect_anomaly'],['config','check_config']].map(([scope,tool])=>({scope,tool,label:tool,question:'Read '+tool}));
+function hubResponses(state={phase:'idle',cleanup_pending:false}){return {'/api/system/catalog':{checks:systemChecks},'/api/system/state':state,'/api/system/history':[],'/api/system/incidents':[],'/api/vm/state':{phase:'idle',busy:false,terminal_open:false,cleanup_pending:false}};}
+await test('unified system tab exposes all eleven checks without dispatch or second port',async()=>{
+ const h=harness(fixtures.normal,{responses:hubResponses()});await h.ready();await h.click('tab-system');await h.ready();assert.equal(h.nodes['system-panel'].hidden,false);assert.equal(h.nodes['system-cards'].children.length,11);assert.equal(h.requests.filter(r=>r.method==='POST').length,0);assert.doesNotMatch(html,/127\.0\.0\.1:8765|<iframe/);
+});
+await test('all direct cards send their own read scope once, no model or arbitrary endpoint',async()=>{
+ for(const [i,c] of systemChecks.entries()){const h=harness(fixtures.normal,{responses:hubResponses()});await h.ready();await h.click('tab-system');await h.ready();await h.nodes['system-cards'].children[i].onclick();const posts=h.requests.filter(r=>r.method==='POST');assert.equal(posts.length,1);assert.equal(posts[0].url,'/api/system/diagnose');assert.equal(posts[0].body.mode,'check');assert.equal(posts[0].body.scope,c.scope);assert.equal(posts[0].body.target,'local');assert.deepEqual(Object.keys(posts[0].body).sort(),['mode','question','scope','target']);}
+});
+await test('system chat and cancellation use existing bounded workflow routes',async()=>{
+ const running={id:'a'.repeat(32),phase:'running',cleanup_pending:true,target:'laptop này',mode:'chat'};const h=harness(fixtures.normal,{responses:hubResponses(running)});await h.ready();await h.click('tab-system');await h.ready();assert.equal(h.nodes['system-run'].disabled,true);assert.equal(h.nodes['system-stop'].disabled,false);await h.click('system-stop');assert.equal(h.requests.find(r=>r.method==='POST').url,'/api/system/cancel');
+ const q=harness(fixtures.normal,{responses:hubResponses()});await q.ready();q.nodes['system-question'].value='Read disk';await q.click('system-run');assert.equal(q.requests.find(r=>r.method==='POST').body.mode,'chat');
+});
+await test('double click system check does not dispatch twice',async()=>{
+ const h=harness(fixtures.normal,{responses:hubResponses(),hold:true});await h.ready();await h.click('tab-system');await h.ready();const first=h.nodes['system-cards'].children[0].onclick();await h.nodes['system-cards'].children[0].onclick();assert.equal(h.requests.filter(r=>r.method==='POST').length,1);h.release();await first;
+});
+await test('system partial/unknown keeps warning, evidence source and reference limits',async()=>{
+ const h=harness(fixtures.normal,{responses:hubResponses({id:'a'.repeat(32),phase:'done',status:'limited',mode:'check',target:'laptop này',text:'PERMISSION_DENIED — insufficient data',evidence:[{id:'ev-visible',source:'fixture.system.source'}],citations:['ev-visible'],execution_state:'execution_unknown',cleanup_pending:false})});await h.ready();await h.click('tab-system');await h.ready();assert.equal(h.nodes['system-limitation'].hidden,false);assert.match(h.text('system-answer'),/PERMISSION_DENIED/);assert.match(h.text('system-evidence'),/fixture.system.source/);assert.match(h.text('system-meta'),/execution_unknown/);assert.match(h.text('system-origins'),/Ứng dụng thêm/);
+});
+await test('another owner busy disables demo writes and starts',async()=>{
+ const h=harness({...structuredClone(fixtures.diff),other_busy:true});await h.ready();h.nodes.confirmation.value=fixtures.diff.action.action_id;h.nodes.confirmation.oninput();assert.equal(h.nodes.restore.disabled,true);await h.click('direct');assert.equal(h.requests.filter(r=>r.method==='POST').length,0);
+});
+await test('opening VM tab only reads state; approval never implies execution',async()=>{
+ const responses=hubResponses();responses['/api/vm/state']={phase:'observed',busy:false,terminal_open:false,cleanup_pending:false,approval:{state:'approved'},execution:{action_id:'a'.repeat(32),outcome:'execution_unknown',executed:null,cleanup_pending:true}};
+ const h=harness(fixtures.normal,{responses});await h.ready();await h.click('tab-vm');await h.ready();assert.equal(h.requests.filter(r=>r.method==='POST').length,0);assert.match(h.text('vm-approval'),/chưa chứng minh thực thi/);assert.match(h.text('vm-execution'),/Chưa xác định/);h.nodes['vm-action-id'].value='a'.repeat(32);h.nodes['vm-action-id'].oninput();assert.equal(h.nodes['vm-verify'].disabled,true);
+});
+await test('VM action button opens trusted terminal; no HTTP approval or execute',async()=>{
+ const h=harness(fixtures.normal,{responses:hubResponses()});await h.ready();await h.click('tab-vm');await h.ready();await h.click('vm-open');const posts=h.requests.filter(r=>r.method==='POST');assert.equal(posts.length,1);assert.equal(posts[0].url,'/api/vm/open');assert.deepEqual(posts[0].body,{});assert.doesNotMatch(script,/api\/vm\/(approve|execute|restart|grant)/);
+});
+await test('records tab loads existing snapshots; saving requires explicit action',async()=>{
+ const responses=hubResponses();responses['/api/system/history']=[{id:'a'.repeat(32),at:'2026-12-12T10:00:00Z',target:'laptop này',tools:['disk_usage']}];const h=harness(fixtures.normal,{responses});await h.ready();await h.click('tab-records');await h.ready();assert.equal(h.requests.filter(r=>r.method==='POST').length,0);assert.equal(h.nodes['record-save'].disabled,false);h.nodes['record-notes'].value='operator';await h.click('record-save');assert.equal(h.requests.find(r=>r.method==='POST').url,'/api/system/incidents');assert.equal(h.requests.find(r=>r.method==='POST').body.snapshot,'a'.repeat(32));
+});
+
+await test('busy work is not mislabeled pending cleanup; AI explanation is separate',async()=>{
+ const responses=hubResponses({id:'a'.repeat(32),phase:'running',mode:'chat',cleanup_pending:true});const h=harness(fixtures.normal,{responses});await h.ready();await h.click('tab-system');await h.ready();assert.equal(h.nodes['system-limitation'].hidden,true);
+ const completed=hubResponses({id:'a'.repeat(32),phase:'done',status:'concluded',mode:'chat',conclusion:'Model explanation to verify',cleanup_pending:false});const q=harness(fixtures.normal,{responses:completed});await q.ready();await q.click('tab-system');await q.ready();assert.equal(q.nodes['system-ai'].hidden,false);assert.match(q.text('system-ai-text'),/Model explanation/);
+ completed['/api/system/state'].mode='check';const direct=harness(fixtures.normal,{responses:completed});await direct.ready();await direct.click('tab-system');await direct.ready();assert.equal(direct.nodes['system-ai'].hidden,true);
+});
+await test('tab labels keep demo/laptop/VM scope separate without commands',async()=>{
+ const h=harness(fixtures.normal,{responses:hubResponses()});await h.ready();await h.click('tab-system');await h.ready();assert.match(h.text('target-badge'),/Laptop/);assert.match(h.text('footer-scope'),/hai instance khác nhau/);h.nodes['system-target'].value='vm';h.nodes['system-target'].onchange();assert.match(h.text('target-badge'),/VM/);await h.click('tab-demo');assert.match(h.text('target-badge'),/8080/);assert.equal(h.requests.filter(r=>r.method==='POST').length,0);
+});
+
+await test('system reload restores the actual question/scope/target without dispatch',async()=>{
+ const responses=hubResponses({id:'a'.repeat(32),phase:'done',status:'limited',mode:'chat',question:'Read disk on VM',scope:'disk',target_id:'vm',target:'VM',cleanup_pending:false});const h=harness(fixtures.normal,{responses});await h.ready();await h.click('tab-system');await h.ready();assert.equal(h.nodes['system-question'].value,'Read disk on VM');assert.equal(h.nodes['system-scope'].value,'disk');assert.equal(h.nodes['system-target'].value,'vm');assert.match(h.text('target-badge'),/VM/);assert.equal(h.requests.filter(r=>r.method==='POST').length,0);
 });
 console.log(count+' frontend checks PASS; fake HTTP/DOM only, no real actions.');
 })().catch(error=>{console.error(error);process.exitCode=1;});

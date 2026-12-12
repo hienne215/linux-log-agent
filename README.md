@@ -52,9 +52,10 @@ ID yourself**. Press **Duyệt & khôi phục** once to restore, or
 **Hủy đề xuất** to cancel without writing. Observe fresh config/service/HTTP
 results. Model failure, invalid citations or its 14-second request deadline do not
 remove the application evidence/advice. No model retry or mock fallback is used. Use **Đọc trực tiếp · không AI** for
-evidence-only checks, or **Hỏi AI** for the optional explanation. The **Nâng cao** tab keeps metadata/hashes and links to the unchanged legacy
-port-8765 UI (11 checks, incidents/comparison and VM action workflow).
-The demo does not merge those backend APIs or open a VM automatically.
+evidence-only checks, or **Hỏi AI** for the optional explanation. The same page now includes **Công cụ hệ thống** (all 11 read-only tools),
+**Hồ sơ & so sánh**, and **Hành động VM** (the existing human-terminal restart flow).
+No second web port is needed. **Nâng cao** keeps metadata, hashes and scope limits.
+Existing backend authorization rules remain unchanged; opening a tab does not boot a VM.
 Details and evidence IDs stay collapsed until requested.
 The report download switches to the fresh postcheck after a restore. A pending
 cleanup blocks another operation; it is not converted into success.

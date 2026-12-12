@@ -10,9 +10,9 @@ The desktop page contains a status bar, a question with **Hỏi AI** and
 AI explanation, rollback and a before/after table. File/line and suggested handling are labelled as application output; AI
 explanation is separate. The timeline labels **AI chọn** / **Ứng dụng thêm** from the actual origin;
 this fast demo normally uses application-owned reads. Each timeline row represents one actual call and is collapsed initially; evidence IDs, source details and raw logs
-are inside it. Journal and private error-log counts are reported separately; an unreadable source is never shown as zero. Metadata/hashes and links to the retained legacy
-port-8765 features are under **Nâng cao**; the existing backend/VM confirmation
-flow is unchanged. Results survive a page reload while the web process remains
+are inside it. Journal and private error-log counts are reported separately; an unreadable source is never shown as zero. Metadata/hashes are under **Nâng cao**. The existing system diagnostic, incident
+and VM action owners are hosted on the same guarded loopback server; the
+existing VM confirmation flow is unchanged. Results survive a page reload while the web process remains
 alive; restarting that process is not durable session persistence. Confirmation
 text is deliberately never restored or filled automatically. The restore form appears only after an explicit proposal.
 Results are timestamped snapshots; press check to refresh after an external edit.
@@ -56,6 +56,46 @@ blocks another operation and rejoins the same worker until reaped; it is never
 a retry of inference. Cleanup can outlive the diagnosis budget. `user-demo cleanup` in the legacy CLI instead stops
 both demo units. History, logs and reports are preserved in the private state store.
 No cleanup command touches system Nginx or other listeners.
+
+## All tools in one desktop application
+
+`./scripts/demo` serves **http://127.0.0.1:8766/**. No port-8765 process or iframe
+is required. The older standalone web entrypoint remains available, but need not
+be started for this application.
+
+* **Chẩn đoán & khôi phục:** private user Nginx :8080, four MCP reads + a separately
+  labelled private log read, optional one-request AI explanation, human-approved
+  rollback and actual syntax/service/HTTP postchecks.
+* **Công cụ hệ thống:** eleven buttons reuse `run_check` and the existing canonical
+  bindings/SDK transport without inference. Optional system chat uses the existing
+  Agent to choose native read-only tools. Pick laptop or the configured VM explicitly.
+  `service_status`, `verify_fix`, `disk_usage`, `listening_ports`, `list_failed_units`,
+  `query_journal`, `search_log`, `memory_oom_events`, `failed_logins`, `detect_anomaly`,
+  `check_config`. Nginx here is **system nginx.service / port 80**, not the demo.
+* **Hồ sơ & so sánh:** keep up to ten validated system observations in web memory,
+  explicitly save private immutable incident reports, compare two time-ordered
+  observations of the same machine, download full reports. A comparison is not
+  a claim of repair. Saved incidents persist; unsaved session history ends with
+  the web process. Demo reports remain downloadable in the first tab.
+* **Hành động VM:** exposes the existing `restart_service` human-terminal workflow
+  for linux-log-lab-hien only. Web can open the trusted terminal and read validated
+  receipts/postchecks. It has no approve, grant, execute or arbitrary-command route.
+  Approval and execution each require the user's confirmation in that terminal.
+
+The twelve canonical tools and application-owned `rollback_config` retain their
+separate scopes. All API namespaces use the existing Host/Origin/session token/CSP
+guards. One diagnosis or action owner at a time; pending cleanup blocks another
+operation across tabs. Cancel/close joins existing owners instead of abandoning
+MCP/model/VM processes. Merely opening a tab never calls a Linux tool or boots a VM.
+Explicitly opening the VM terminal may boot the existing configured VM as before.
+
+**Local limits:** system `check_config` may return `PERMISSION_DENIED` under an
+ordinary account; the app does not grant root or change groups. Private demo
+`nginx -t` is available in the first tab. Log/anomaly tools need actual visible
+history and baseline; a zero count or partial result is not universal acceptance.
+No synthetic fallback is used to turn a missing permission/baseline into success.
+The VM must already have its reviewed runtime/reader/helper configuration; no
+VM reinstallation or privilege enablement is done by this integration.
 
 ## Nine supported configuration faults
 
