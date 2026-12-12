@@ -1,4 +1,4 @@
-# Linux Log Agent — current local demo
+# Linux Log Agent — evidence-based Nginx recovery
 
 The supported presentation route is **one web UI at http://127.0.0.1:8766/**.
 It diagnoses and restores only `lla-nginx-demo.service`, an unprivileged
@@ -25,8 +25,12 @@ user units to this checkout, resets demo config, starts its backend and Nginx,
 checks `nginx -t` + marked HTTP 200, and saves a private good checkpoint.
 It preserves existing demo history. Never run two checkouts against the same demo
 state simultaneously. Ordinary startup does **not** overwrite a modified config.
-The launcher checks unit/config ownership, the saved good hash, pinned model,
-Python/MCP, fixed ports and HTTP, then warms the model (zero generated tokens).
+The launcher checks unit/config ownership, checkpoint availability, pinned model
+and Python/MCP, then warms the model (zero generated tokens). Opening the web
+does not start, stop, reset or repair the inspected service: it also opens when
+the config is broken or the service is stopped. The first check reads actual HTTP.
+After a reboot, use the explicit `./scripts/demo reset` if you want a healthy
+starting scenario; otherwise diagnose the stopped state as it is.
 If the model is unavailable, evidence and application advice still work without AI.
 
 ## Five-minute demonstration
@@ -41,10 +45,15 @@ Ask the web UI: “Why did the demo stop? Explain the configuration error.”
 Actual `nginx -t`, user journal, service status, HTTP and the private error-log tail
 appear before the optional AI explanation. File/line and suggested handling are
 labelled **application extraction/advice**, never model accuracy.
-Click **Đề xuất rollback_config**, inspect the redacted diff, and **type the action
-ID yourself**. Only then press the restore button. Observe fresh config/service/HTTP
+The page shows four concise results: service, syntax, HTTP and logs.
+Click **Xem bản khôi phục**, inspect the redacted diff, and **type the action
+ID yourself**. Press **Duyệt & khôi phục** once to restore, or
+**Hủy đề xuất** to cancel without writing. Observe fresh config/service/HTTP
 results. Model failure, invalid citations or its 14-second request deadline do not
-remove the application evidence/advice. No model retry or mock fallback is used.
+remove the application evidence/advice. No model retry or mock fallback is used. Uncheck **Thêm diễn giải AI** for
+evidence-only checks. Details and evidence IDs stay collapsed until requested.
+The report download switches to the fresh postcheck after a restore. A pending
+cleanup blocks another operation; it is not converted into success.
 
 ```bash
 ./scripts/demo reset       # explicit restore to known good; preserves history

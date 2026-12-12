@@ -38,6 +38,50 @@ class AdviceTests(unittest.TestCase):
             with patch('agent.user_demo.advice.ROOT',root):self.assertEqual(read_error_log()['error_code'],'LOG_UNAVAILABLE')
 
 class OptionalAITests(unittest.IsolatedAsyncioTestCase):
+    async def test_cleanup_pending_rejoins_same_owner_without_model_retry(self):
+        from agent.user_demo.session import _join_explanation
+        from agent.llm.async_adapter import AsyncLLMError
+        source=__import__('types').SimpleNamespace(finish_cleanup=AsyncMock(side_effect=[AsyncLLMError('CLEANUP_PENDING'),None]),choose=AsyncMock())
+        events=[]
+        await _join_explanation(source,events.append)
+        self.assertEqual(source.finish_cleanup.await_count,2);source.choose.assert_not_called()
+        self.assertEqual(events,[True,False])
+
+    async def test_cleanup_cancellation_keeps_owner_until_join_then_propagates(self):
+        import asyncio
+        from agent.user_demo.session import _join_explanation
+        source=__import__('types').SimpleNamespace(finish_cleanup=AsyncMock(side_effect=[asyncio.CancelledError(),None]))
+        with self.assertRaises(asyncio.CancelledError):await _join_explanation(source)
+        self.assertEqual(source.finish_cleanup.await_count,2)
+
+    async def test_ai_does_not_get_a_new_deadline_after_slow_evidence(self):
+        from agent.user_demo.session import diagnose,DemoAdapter
+        from agent.coordinator import Report,Decision
+        from types import SimpleNamespace
+        clock=SimpleNamespace(now=0);clock.monotonic=lambda:clock.now
+        async def read(*args,**kwargs):
+            clock.now=116
+            return Report('limited'),{}
+        log=dict(evidence=[],status='partial',data=dict(count=0))
+        with patch('agent.user_demo.session.time',clock),patch('agent.user_demo.session.run_session',new=read),patch('agent.user_demo.advice.read_error_log',return_value=log),patch('agent.user_demo.session.DemoAdapter',wraps=DemoAdapter) as adapter,patch('agent.user_demo.session.AsyncDecisionSource.choose',new=AsyncMock(return_value=Decision(conclusion='Observed',citations=()))),patch('agent.user_demo.session.AsyncDecisionSource.finish_cleanup',new=AsyncMock()):
+            await diagnose('read')
+        self.assertEqual(adapter.call_args.kwargs['seconds'],4)
+        self.assertEqual(adapter.call_args.args[0].timeout_seconds,4)
+
+    async def test_exhausted_diagnosis_budget_skips_ai_preserves_evidence(self):
+        from agent.user_demo.session import diagnose
+        from agent.coordinator import Report
+        from types import SimpleNamespace
+        clock=SimpleNamespace(now=0);clock.monotonic=lambda:clock.now
+        async def read(*args,**kwargs):
+            clock.now=121
+            return Report('limited',tool_calls=4),{}
+        log=dict(evidence=[],status='partial',data=dict(count=0))
+        with patch('agent.user_demo.session.time',clock),patch('agent.user_demo.session.run_session',new=read),patch('agent.user_demo.advice.read_error_log',return_value=log),patch('agent.user_demo.session.AsyncDecisionSource.choose',new=AsyncMock()) as choose:
+            report,_,audit=await diagnose('read')
+        choose.assert_not_called();self.assertEqual(audit['error'],'DEADLINE_EXHAUSTED')
+        self.assertEqual(report.tool_calls,4);self.assertEqual(audit['model_requests'],0)
+
     async def test_failed_model_does_not_erase_core_or_retry(self):
         from agent.user_demo.session import diagnose
         from agent.coordinator import Report,Evidence
@@ -111,6 +155,52 @@ class BusinessErrorTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('OUTPUT_LIMIT',observation.note)
 
 class RuntimeBoundaryTests(unittest.TestCase):
+    def preflight_context(self,good=b'good'):
+        from contextlib import ExitStack
+        from agent.user_demo.runtime import UNIT_FILE
+        stack=ExitStack();self.addCleanup(stack.close)
+        values=[patch('agent.user_demo.__main__.deployment'),patch('agent.user_demo.__main__.unit_text',return_value=b'unit'),patch('agent.user_demo.runtime.backend_unit',return_value=b'backend'),patch('agent.user_demo.runtime.private_read',side_effect=lambda p:b'unit' if p==UNIT_FILE else b'backend'),patch('agent.user_demo.profile.ready',return_value=b'broken'),patch('agent.user_demo.runtime.os.access',return_value=True),patch('agent.user_demo.model._request',return_value={'models':[]})]
+        values.append(patch('agent.user_demo.rollback.good_checkpoint',side_effect=DemoFailure('NO_VALIDATED_GOOD_CONFIG')) if good is None else patch('agent.user_demo.rollback.good_checkpoint',return_value=(good,{})))
+        for item in values:stack.enter_context(item)
+
+    def test_web_can_open_with_bad_config_without_reset_or_start(self):
+        from agent.user_demo.runtime import preflight
+        self.preflight_context()
+        with patch('agent.user_demo.runtime.backend_ctl') as backend,patch('agent.user_demo.__main__.systemctl') as service:
+            result=preflight(require_good=False)
+        self.assertFalse(result['configuration_matches_checkpoint']);self.assertTrue(result['checkpoint_available'])
+        backend.assert_not_called();service.assert_not_called()
+
+    def test_operator_strict_preflight_still_rejects_broken_config(self):
+        from agent.user_demo.runtime import preflight
+        self.preflight_context()
+        with self.assertRaisesRegex(DemoFailure,'CONFIG_NOT_GOOD_USE_RESET_EXPLICITLY'):preflight()
+
+    def test_missing_checkpoint_allows_diagnosis_but_does_not_invent_good(self):
+        from agent.user_demo.runtime import preflight
+        self.preflight_context(None)
+        result=preflight(require_good=False)
+        self.assertFalse(result['checkpoint_available']);self.assertFalse(result['configuration_matches_checkpoint'])
+
+    def test_launcher_does_not_start_or_repair_target(self):
+        import runpy,sys
+        path=Path(__file__).resolve().parents[2]/'scripts/demo'
+        with patch.object(sys,'argv',[str(path)]),patch.object(sys,'path',list(sys.path)),patch('agent.user_demo.runtime.check_web_port'),patch('agent.user_demo.runtime.preflight') as preflight,patch('agent.user_demo.web.main',return_value=0),patch('agent.user_demo.runtime.backend_ctl') as backend,patch('agent.user_demo.__main__.systemctl') as service:
+            with self.assertRaises(SystemExit) as done:runpy.run_path(str(path),run_name='__main__')
+        self.assertEqual(done.exception.code,0);preflight.assert_called_once_with(require_good=False)
+        backend.assert_not_called();service.assert_not_called()
+
+    def test_web_restart_allows_time_wait_but_not_active_listener(self):
+        import socket
+        from agent.user_demo.runtime import check_web_port
+        with socket.socket() as server:
+            server.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)
+            server.bind(('127.0.0.1',0));server.listen();port=server.getsockname()[1]
+            with self.assertRaisesRegex(DemoFailure,'WEB_PORT_BUSY'):check_web_port(port)
+            with socket.create_connection(('127.0.0.1',port)) as client:
+                conn,_=server.accept();conn.close();self.assertEqual(client.recv(1),b'')
+        check_web_port(port)
+
     def test_changed_backend_unit_is_denied_before_any_systemctl(self):
         from agent.user_demo.__main__ import deployment
         from agent.user_demo.profile import digest

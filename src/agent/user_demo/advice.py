@@ -60,23 +60,23 @@ def recommend(results,log=None):
     data=config.get('data') or {};state=service.get('data') or {}
     cause='insufficient';title='Chưa đủ bằng chứng';action='Đọc chi tiết bằng chứng; không suy đoán hoặc tự sửa.'
     if config.get('status')=='ok' and data.get('valid') is False:
-        cause='configuration';title='Nginx từ chối cấu hình hiện tại (nginx -t thất bại).'
+        cause='configuration';title='Cấu hình Nginx có lỗi, không qua kiểm tra cú pháp.'
         action='Đối chiếu dòng lỗi và diff; bạn có thể đề xuất khôi phục bản tốt, rồi tự gõ mã để duyệt.'
     elif data.get('valid') is True:
         if 'address already in use' in joined and '127.0.0.1:8080' in joined and checks.get('overall_result')!='pass':
-            cause='port_conflict';title='Cổng 8080 bị chiếm; Nginx demo không bind được.'
+            cause='port_conflict';title='Cổng 8080 đang bị chiếm; Nginx demo không thể sử dụng cổng này.'
             action='Kiểm tra tiến trình giữ cổng; chỉ dừng tiến trình demo do bạn tạo. Rollback cấu hình không giải quyết cổng bị chiếm.'
         elif 'status=502;' in joined and 'connect() failed' in joined and 'upstream' in joined:
-            cause='backend_unavailable';title='HTTP 502 và log ghi kết nối upstream thất bại.'
+            cause='backend_unavailable';title='Nginx trả HTTP 502; log ghi không kết nối được backend.'
             action='Kiểm tra backend demo 127.0.0.1:8081. Không khẳng định lỗi cú pháp hoặc tự khởi động backend.'
         elif state.get('active_state') in ('inactive','failed'):
-            cause='service_stopped';title='Dịch vụ demo đang dừng hoặc failed; cấu hình hợp lệ.'
+            cause='service_stopped';title='Dịch vụ demo đang dừng hoặc khởi động thất bại; cấu hình hợp lệ.'
             action='Kiểm tra log trước khi bạn khởi động instance demo; không tự suy ra nguyên nhân dừng.'
         elif sum('[error]' in text.lower() for text in texts)>=3:
             cause='log_errors';title='Có nhiều dòng lỗi trong phần error log đọc được.'
             action='Đọc từng dòng log và URL liên quan; số dòng trong tail không phải tỷ lệ lỗi toàn hệ thống.'
         elif checks.get('overall_result')=='pass':
-            cause='healthy';title='Cấu hình hợp lệ; service chạy và HTTP demo trả 2xx đúng marker.'
-            action='Không cần rollback. Đây chỉ là kiểm tra instance và endpoint demo.'
+            cause='healthy';title='Nginx demo đang chạy; cấu hình hợp lệ và HTTP phản hồi tốt.'
+            action='Chưa cần khôi phục. Kết quả chỉ áp dụng cho instance demo.'
     return dict(origin='application',label='Ứng dụng đề xuất (không phải AI)',cause=cause,
         summary=title,suggestion=action,evidence_ids=refs,executed=False)

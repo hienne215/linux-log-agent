@@ -51,6 +51,63 @@ class WebTests(unittest.TestCase):
         with patch.object(self.owner,'_work') as work:
             self.assertEqual(self.request('/api/diagnose',dict(question='diagnose',direct=False),self.auth())[0],202)
             self.owner.worker.join();work.assert_called_once()
+
+    def test_pending_cleanup_blocks_another_job(self):
+        self.owner.state.update(phase='done',cleanup_pending=True)
+        with patch.object(self.owner,'_work') as work:
+            self.assertEqual(self.request('/api/diagnose',dict(question='read',direct=True),self.auth())[0],409)
+            work.assert_not_called()
+
+    def test_fresh_diagnosis_clears_stale_advice(self):
+        self.owner.state['recommendation']={'summary':'old failure'}
+        with patch.object(self.owner,'_work'):
+            self.owner.start('diagnose',dict(question='read',direct=True));self.owner.worker.join()
+        self.assertIsNone(self.owner.snapshot()['recommendation'])
+
+    def test_diagnosis_preserves_pending_model_cleanup(self):
+        from agent.coordinator import Report
+        from unittest.mock import AsyncMock
+        audit=dict(selected=[],cleanup_pending=True,ai_text='',recommendation=None)
+        with patch('agent.user_demo.web.diagnose',new=AsyncMock(return_value=(Report('limited',cleanup_pending=True),{},audit))),patch('agent.user_demo.__main__.report_artifact',return_value='safe'),patch('agent.cli.report_store.save_report',return_value='reports/test.md'):
+            self.owner._work('diagnose',dict(question='read',direct=True))
+        self.assertTrue(self.owner.snapshot()['cleanup_pending'])
+
+    def test_restore_download_uses_new_postcheck_report(self):
+        from unittest.mock import AsyncMock
+        self.owner.report='previous diagnosis'
+        result=dict(state='verified',report='reports/postcheck.md',cleanup_pending=False)
+        with patch.object(self.owner.rollback,'rollback_config',new=AsyncMock(return_value=result)),patch('agent.cli.report_store.read_report',return_value='fresh verification') as read:
+            self.owner._work('restore',dict(action_id='a'*32,confirmation='a'*32))
+        read.assert_called_once();self.assertEqual(self.owner.report,'fresh verification')
+
+    def test_restore_refreshes_summary_without_reusing_old_ai_or_error(self):
+        from unittest.mock import AsyncMock
+        self.owner.state.update(timeline=[],extraction={'line':4},ai_requested=True,recommendation={'cause':'configuration'})
+        after=dict(check_config=dict(status='ok',data=dict(valid=True),evidence=[]),service_status=dict(data=dict(active_state='active'),evidence=[]),verify_fix=dict(data=dict(overall_result='pass'),evidence=[]))
+        result=dict(state='verified',report='reports/postcheck.md',after=after,cleanup_pending=False)
+        with patch.object(self.owner.rollback,'rollback_config',new=AsyncMock(return_value=result)),patch('agent.cli.report_store.read_report',return_value='fresh verification'):
+            self.owner._work('restore',dict(action_id='a'*32,confirmation='a'*32))
+        snapshot=self.owner.snapshot()
+        self.assertEqual(snapshot['recommendation']['cause'],'healthy');self.assertIsNone(snapshot['extraction'])
+        self.assertFalse(snapshot['ai_requested']);self.assertEqual(len(snapshot['timeline']),3)
+        self.assertTrue(all(t['stage']=='after_restore' for t in snapshot['timeline']))
+
+    def test_unreadable_postcheck_never_downloads_previous_diagnosis(self):
+        from unittest.mock import AsyncMock
+        from agent.cli.report_store import StoreError
+        self.owner.report='old diagnosis';self.owner.state['report']='reports/old.md'
+        result=dict(state='verified',report='reports/postcheck.md',cleanup_pending=False)
+        with patch.object(self.owner.rollback,'rollback_config',new=AsyncMock(return_value=result)),patch('agent.cli.report_store.read_report',side_effect=StoreError('REPORT_READ_FAILED')):
+            self.owner._work('restore',dict(action_id='a'*32,confirmation='a'*32))
+        self.assertIsNone(self.owner.report);self.assertIsNone(self.owner.snapshot()['report'])
+        self.assertEqual(self.owner.snapshot()['phase'],'error')
+
+    def test_reject_route_consumes_proposal_without_execution(self):
+        self.owner.rollback.action=dict(action_id='a'*32,state='proposed');self.owner.rollback.deadline=10**20
+        with patch('agent.user_demo.web.operation_lock'),patch.object(self.owner.rollback,'record'),patch.object(self.owner.rollback,'rollback_config') as execute:
+            code,_,_=self.request('/api/reject',dict(action_id='a'*32),self.auth())
+            self.assertEqual(code,202);self.owner.worker.join()
+            self.assertEqual(self.owner.rollback.snapshot()['state'],'rejected');execute.assert_not_called()
         with patch.object(self.owner,'_work') as work:
             self.assertEqual(self.request('/api/diagnose',dict(question='read',direct=True),self.auth())[0],202)
             self.owner.worker.join();work.assert_called_once()

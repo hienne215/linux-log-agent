@@ -4,6 +4,7 @@ from copy import deepcopy
 from importlib.resources import files
 import json
 import os
+from pathlib import PurePosixPath
 import threading
 from urllib.parse import urlsplit
 from agent.web import Handler as GuardedHandler,LocalServer,WebError
@@ -20,7 +21,7 @@ class Workspace:
         with self.lock:return dict(**deepcopy(self.state),action=self.rollback.snapshot())
     def start(self,kind,body):
         with self.lock:
-            if self.closing or self.worker is not None and self.worker.is_alive():raise WebError('BUSY',409)
+            if self.closing or self.state.get('cleanup_pending') or self.worker is not None and self.worker.is_alive():raise WebError('BUSY',409)
             if self.worker:self.worker.join()
             if kind=='diagnose':
                 if type(body) is not dict or set(body)!={'question','direct'} or type(body['direct']) is not bool or type(body['question']) is not str or not 0<len(body['question'].encode())<=2048:
@@ -30,6 +31,9 @@ class Workspace:
                 body=dict(body,question=_clean(body['question']))
             elif kind=='propose':
                 if body!={}:raise WebError('INVALID_REQUEST')
+            elif kind=='reject':
+                if type(body) is not dict or set(body)!={'action_id'} or type(body['action_id']) is not str or len(body['action_id'])!=32:
+                    raise WebError('INVALID_REQUEST')
             elif kind=='restore':
                 if type(body) is not dict or set(body)!={'action_id','confirmation'} or any(type(v) is not str or len(v)>64 for v in body.values()):raise WebError('INVALID_REQUEST')
                 # Reject invalid confirmation synchronously, before creating work.
@@ -37,14 +41,16 @@ class Workspace:
                 if not a or body['action_id']!=a['action_id'] or body['confirmation']!=a['action_id']:
                     raise WebError('EXACT_ACTION_ID_REQUIRED',403)
             else:raise WebError('NOT_FOUND',404)
-            self.state.update(phase='running',operation=kind,error=None,cleanup_pending=True)
+            self.state.update(phase='running',operation=kind,error=None,cleanup_pending=True,stage=None)
             if kind=='diagnose':
-                self.state.update(timeline=[dict(kind='question',text=body['question'])],results={},audit=None,extraction=None,report=None)
+                self.state.update(timeline=[dict(kind='question',text=body['question'])],results={},audit=None,extraction=None,recommendation=None,report=None,status=None,ai_requested=not body['direct'])
                 self.report=None
             self.worker=threading.Thread(target=self._work,args=(kind,body),name='lla-user-demo-owner',daemon=False)
             self.worker.start()
     def _work(self,kind,body):
+        cleanup_pending=False
         async def work():
+            nonlocal cleanup_pending
             if kind=='diagnose':
                 observed={}
                 from .extraction import with_context
@@ -55,8 +61,11 @@ class Workspace:
                         from .advice import recommend
                         canonical={k:v for k,v in observed.items() if k!='read_demo_error_log'}
                         self.state.update(results=deepcopy(canonical),extraction=with_context(canonical),recommendation=recommend(canonical,observed.get('read_demo_error_log')))
+                def cleanup(pending):
+                    with self.lock:self.state.update(stage='cleanup' if pending else None,cleanup_pending=pending)
                 with operation_lock():
-                    report,results,audit=await diagnose(body['question'],direct=body['direct'],on_result=progress,ai_unavailable=self.model_error)
+                    report,results,audit=await diagnose(body['question'],direct=body['direct'],on_result=progress,ai_unavailable=self.model_error,on_cleanup=cleanup)
+                cleanup_pending=report.cleanup_pending or audit.get('cleanup_pending',False)
                 from .__main__ import report_artifact
                 from agent.cli.report_store import save_report
                 from uuid import uuid4
@@ -71,12 +80,30 @@ class Workspace:
                 with self.lock:
                     self.report=artifact;self.state.update(timeline=timeline,results=results,audit=audit,extraction=audit.get('extraction'),recommendation=audit.get('recommendation'),report=str(path),status=report.status)
             elif kind=='propose':await self.rollback.propose()
-            else:await self.rollback.rollback_config(body['action_id'],body['confirmation'])
+            elif kind=='reject':
+                with operation_lock():self.rollback.reject(body['action_id'])
+            else:
+                with self.lock:self.report=None;self.state['report']=None
+                result=await self.rollback.rollback_config(body['action_id'],body['confirmation'])
+                cleanup_pending=result.get('cleanup_pending',False)
+                if result.get('report'):
+                    # Download the fresh postcheck, never the previous diagnosis.
+                    from agent.cli.report_store import read_report
+                    path=PurePosixPath(result['report'])
+                    if path.parent!=PurePosixPath('reports'):raise DemoFailure('INVALID_REPORT_NAME')
+                    artifact=read_report(path.name,parent_path=ROOT)
+                    with self.lock:
+                        self.report=artifact;self.state['report']=str(path)
+                        if result.get('after'):
+                            from .advice import recommend
+                            from .extraction import with_context
+                            self.state.update(results=result['after'],recommendation=recommend(result['after']),extraction=with_context(result['after']),ai_requested=False)
+                            self.state['timeline'].extend(dict(kind='tool',tool=name,origin='application',stage='after_restore',result=value) for name,value in result['after'].items())
         try:
             asyncio.run(work())
-            with self.lock:self.state.update(phase='done',cleanup_pending=bool(self.rollback.action and self.rollback.action.get('cleanup_pending')))
+            with self.lock:self.state.update(phase='done',cleanup_pending=bool(cleanup_pending or self.rollback.action and self.rollback.action.get('cleanup_pending')))
         except BaseException as error:
-            with self.lock:self.state.update(phase='error',error=error.code if isinstance(error,DemoFailure) else 'DEMO_OPERATION_FAILED',cleanup_pending=bool(self.rollback.action and self.rollback.action.get('cleanup_pending')))
+            with self.lock:self.state.update(phase='error',error=error.code if isinstance(error,DemoFailure) else 'DEMO_OPERATION_FAILED',cleanup_pending=bool(cleanup_pending or isinstance(error,DemoFailure) and error.code=='CLEANUP_PENDING' or self.rollback.action and self.rollback.action.get('cleanup_pending')))
     def close(self):
         with self.lock:self.closing=True;worker=self.worker
         if worker:worker.join()  # Bounded operations keep their owner; never detach.
@@ -105,7 +132,7 @@ class Handler(GuardedHandler):
                 raise WebError('INVALID_REQUEST')
             from agent.llm.async_adapter import _decode
             body=_decode(self.rfile.read(int(lengths[0])))
-            routes={'/api/diagnose':'diagnose','/api/propose':'propose','/api/restore':'restore'}
+            routes={'/api/diagnose':'diagnose','/api/propose':'propose','/api/restore':'restore','/api/reject':'reject'}
             if self.path not in routes:raise WebError('NOT_FOUND',404)
             self.server.owner.start(routes[self.path],body);self._reply(202,dict(accepted=True))
         except WebError as e:self._reply(e.status,dict(error=e.code))
@@ -135,7 +162,7 @@ def main(port=8766):
     pending=ROOT/'run'/('web-'+uuid4().hex)
     exclusive(pending,json.dumps(web_identity()).encode());os.replace(pending,ROOT/'run/web-owner.json')
     from .runtime import preflight
-    try:owner.state['preflight']=preflight()
+    try:owner.state['preflight']=preflight(require_good=False)
     except Exception as e:
         # Runtime/checkout safety failures block startup. Model absence is
         # represented by model_ready=False and never blocks core reads.

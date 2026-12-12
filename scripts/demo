@@ -15,20 +15,11 @@ a=p.parse_args()
 from agent.user_demo.profile import DemoFailure
 try:
     if a.command=='start':
-        import asyncio,socket
-        from agent.user_demo.runtime import preflight,backend_ctl,backend_ready
-        from agent.user_demo.__main__ import systemctl,wait_http
+        from agent.user_demo.runtime import preflight,check_web_port
         # Fail closed on another UI listener; never kill a process by port.
-        with socket.socket() as probe:
-            try:probe.bind(('127.0.0.1',8766))
-            except OSError:raise DemoFailure('WEB_PORT_BUSY')
-        preflight()
-        async def start_owned():
-            if await backend_ctl('start'):raise DemoFailure('BACKEND_START_FAILED')
-            await backend_ready()
-            if await systemctl('start'):raise DemoFailure('DEMO_START_FAILED')
-            await wait_http()
-        asyncio.run(start_owned())
+        check_web_port()
+        # Opening diagnostics must not silently repair a stopped/broken target.
+        preflight(require_good=False)
         from agent.user_demo.web import main
         raise SystemExit(main(8766))
     if a.command=='break-config':

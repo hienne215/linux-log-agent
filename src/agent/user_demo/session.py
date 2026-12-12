@@ -122,7 +122,27 @@ class Session(ReadOnlySession):
         self.backend='none' if direct else 'ollama'
 
 
-async def diagnose(question,*,direct=False,on_result=None,_model=None,ai_unavailable=None):
+async def _join_explanation(source,on_cleanup=None):
+    """Rejoin the SAME owner until reaped; never retry the model request.
+
+    Do not let asyncio.run close the loop while an Adapter still owns a worker.
+    Cleanup can outlive the diagnosis deadline; keep the UI busy in that case.
+    """
+    import asyncio
+    cancelled=False
+    if on_cleanup:on_cleanup(True)
+    while True:
+        try:
+            await source.finish_cleanup()
+            break
+        except AsyncLLMError as error:
+            if error.code!='CLEANUP_PENDING':raise
+        except asyncio.CancelledError:cancelled=True
+    if on_cleanup:on_cleanup(False)
+    if cancelled:raise asyncio.CancelledError
+
+
+async def diagnose(question,*,direct=False,on_result=None,_model=None,ai_unavailable=None,on_cleanup=None):
     """Core evidence completes first. Optional AI cannot invalidate those reads.
 
     SDK/process ownership remains with run_session; a separate model owner is
@@ -151,9 +171,13 @@ async def diagnose(question,*,direct=False,on_result=None,_model=None,ai_unavail
         tool_timings=progress_times,model_timings=[],tool_call_timings=s.client.tool_timings,
         first_evidence_seconds=progress_times[0]['elapsed_seconds'] if progress_times else None,
         sdk_tool_calls=report.tool_calls,application_local_reads=1,paired_citations=False)
-    if not direct and not ai_unavailable and not report.cleanup_pending:
-        # Deadline starts AFTER evidence collection; HTTP worker startup is included.
-        adapter=DemoAdapter(replace(model_config(_model),timeout_seconds=14),seconds=14,max_calls=1)
+    remaining=min(14,120-(time.monotonic()-start))
+    if not direct and not ai_unavailable and not report.cleanup_pending and remaining<=0:
+        audit['error']='DEADLINE_EXHAUSTED'
+    if not direct and not ai_unavailable and not report.cleanup_pending and remaining>0:
+        # Explanation shares the diagnosis budget; cleanup retains its owner
+        # separately. HTTP worker startup is included, never a fresh 120s session.
+        adapter=DemoAdapter(replace(model_config(_model),timeout_seconds=remaining),seconds=remaining,max_calls=1)
         tools=s.client.tools
         source=AsyncDecisionSource(adapter,tuple(ToolDefinition(t.name,t.description,t.parameters) for t in tools),
             read_only=frozenset(TOOLS),conclude_on_last_request=True)
@@ -167,7 +191,7 @@ async def diagnose(question,*,direct=False,on_result=None,_model=None,ai_unavail
         except (AsyncLLMError,__import__('agent.llm.interface',fromlist=['AdapterError']).AdapterError) as error:
             audit.update(error=error.code,reason=source.last_reason)
         finally:
-            await source.finish_cleanup()
+            await _join_explanation(source,on_cleanup)
             audit.update(model_requests=adapter.calls_used,worker_returncode=adapter.last_returncode,
                 cleanup_pending=report.cleanup_pending or adapter.cleanup_pending,model_timings=adapter.timings)
             report=replace(report,llm_turns=adapter.calls_used,cleanup_pending=audit['cleanup_pending'])

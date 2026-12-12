@@ -44,6 +44,14 @@ TasksMax=16
 '''.encode()
 
 
+def check_web_port(port=8766):
+    """Match HTTPServer's TIME_WAIT reuse; never share an active listener."""
+    with socket.socket() as probe:
+        probe.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)
+        try:probe.bind(('127.0.0.1',port))
+        except OSError:raise DemoFailure('WEB_PORT_BUSY') from None
+
+
 async def backend_ctl(operation):
     if operation not in ('start','stop','restart'):raise DemoFailure('OPERATION_DENIED')
     return (await run(('/usr/bin/systemctl','--user','--no-pager','--no-ask-password',operation,BACKEND),seconds=12))[0]
@@ -127,7 +135,7 @@ async def prepare():
     await reset()
 
 
-def preflight():
+def preflight(*,require_good=True):
     from importlib.metadata import version
     from .__main__ import deployment
     from .model import config,PROFILES,_request
@@ -142,14 +150,18 @@ def preflight():
         if not os.access(path,os.X_OK):raise DemoFailure('MISSING_EXECUTABLE')
     # Existing faults/history aren't silently reset by startup.
     from .rollback import good_checkpoint
-    good,_=good_checkpoint()
-    if digest(ready())!=digest(good):raise DemoFailure('CONFIG_NOT_GOOD_USE_RESET_EXPLICITLY')
+    try:good,_=good_checkpoint()
+    except DemoFailure as error:
+        if require_good or error.code!='NO_VALIDATED_GOOD_CONFIG':raise
+        good=None
+    matches=good is not None and digest(ready())==digest(good)
+    if require_good and not matches:raise DemoFailure('CONFIG_NOT_GOOD_USE_RESET_EXPLICITLY')
     c=config()
     try:
         tag=next((m for m in _request('/api/tags').get('models',[]) if m.get('name')==c.model),None)
         model_ready=bool(tag and tag.get('digest')==PROFILES[c.model])
     except Exception:model_ready=False
-    return dict(python=sys.version.split()[0],mcp=version('mcp'),model_ready=model_ready,model=c.model,target=UNIT,http='127.0.0.1:8080',backend='127.0.0.1:8081',web='127.0.0.1:8766')
+    return dict(python=sys.version.split()[0],mcp=version('mcp'),model_ready=model_ready,model=c.model,target=UNIT,http='127.0.0.1:8080',backend='127.0.0.1:8081',web='127.0.0.1:8766',checkpoint_available=good is not None,configuration_matches_checkpoint=matches)
 
 
 if __name__=='__main__':

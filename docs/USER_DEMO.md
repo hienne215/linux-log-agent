@@ -5,9 +5,17 @@
 Real user-systemd Nginx, real `nginx -t`, actual user journal and a bounded private
 Nginx error-log tail, marked loopback HTTP and official MCP SDK 2.3.0 stdio.
 Four canonical **read-only** MCP calls run once each under application policy.
+The initial page contains one question, one check button and four concise status
+cards. File/line and suggested handling are labelled as application output; AI
+explanation is separate. Logs, tool names, evidence IDs and hashes are in
+expandable details. The restore form appears only after an explicit proposal.
+Results are timestamped snapshots; press check to refresh after an external edit.
+
 One additional local application file read is labelled separately; it is not
 `query_journal`, a new canonical tool, or AI-selected dispatch. AI is optional and
-only explains evidence in one request (14 seconds including worker startup).
+only explains evidence in one request (at most 14 seconds including worker
+startup, bounded by the remainder of the 120-second diagnosis budget). Cleanup
+keeps its separate owner; this is not a hard wall-clock SLA.
 Application extraction, advice and AI output remain separate in UI/reports.
 
 ## Start / diagnose / restore
@@ -18,21 +26,28 @@ Application extraction, advice and AI output remain separate in UI/reports.
 2. Run `./scripts/demo`; open **http://127.0.0.1:8766/**. Do not also start older
    port-8765/VM web applications. A busy UI port is an error, never permission to
    stop another application. Model warmup is not a diagnostic inference.
+   Web startup never starts or repairs the inspected target. It can open with
+   broken config, stopped services or no good checkpoint (restore then remains
+   blocked). Use explicit `./scripts/demo reset` for a healthy initial scenario.
 3. In another terminal run `./scripts/demo break-config --fault unknown_directive`.
    This operator-only command edits the demo file and sends one restart; the
    failed restart is intentional. Ask: “Vì sao Nginx demo không chạy?”
 4. Inspect actual error location, check-config and log evidence; open the redacted
-   diff with **Đề xuất rollback_config**. Type the exact fresh action ID yourself.
+   diff with **Xem bản khôi phục**. Type the exact fresh action ID yourself.
    Approval is valid for 120 seconds and bound to both bad/good SHA-256 hashes.
    Any changed file, expired ID, failed candidate test or absent checkpoint rejects
    the write. The bad version is fsynced to history before atomic replacement.
-5. Press restore once. Check the before/after table: actual syntax, service and
+5. Press **Duyệt & khôi phục** once. **Hủy đề xuất** rejects a pending
+   proposal without writing config. The restore button stays disabled until the
+   exact action ID is typed and the proposal has not expired. Check the before/after table: actual syntax, service and
    marked HTTP 200. Do not resend an unknown execution. If config replacement succeeded but restart or verification failed, the UI explicitly says config was changed; `executed=true` is not `repair verified`. The bad backup remains available. `./scripts/demo reset`
    explicitly restores healthy demo config/backend, saving a new good checkpoint.
 
 `./scripts/demo cleanup` stops only the UI with matching PID/start-time/boot
 identity, waits for its owner, then restores healthy demo services. Ctrl+C closes
-UI and joins bounded workers. `user-demo cleanup` in the legacy CLI instead stops
+UI and retains cleanup ownership. Pending model cleanup is explicitly shown,
+blocks another operation and rejoins the same worker until reaped; it is never
+a retry of inference. Cleanup can outlive the diagnosis budget. `user-demo cleanup` in the legacy CLI instead stops
 both demo units. History, logs and reports are preserved in the private state store.
 No cleanup command touches system Nginx or other listeners.
 
@@ -71,7 +86,7 @@ therefore diagnoses a real missing private file, not `/etc` access.
 Evidence appears incrementally. Application advice is immediately usable without
 AI. Failure, invalid output/citations, warmup failure or model deadline are shown
 as **no valid AI explanation**, not silently converted to a model success. You can
-press **Đọc bằng chứng trực tiếp (không AI)**. A second AI request is never sent
+uncheck **Thêm diễn giải AI** and press **Kiểm tra Nginx**. A second AI request is never sent
 as an automatic retry. Model timeout/worker termination does not prove Ollama
 backend inference stopped. Four SDK calls and one file read are app-selected;
 there is no AI tool-selection accuracy metric in this fast demo.
