@@ -349,4 +349,3 @@ class ReceiptDeltaTests(unittest.TestCase):
             self.assertTrue(closed.is_set());self.assertFalse(owner.worker.is_alive())
 
 if __name__=='__main__':unittest.main()
-

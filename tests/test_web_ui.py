@@ -256,4 +256,3 @@ class ModelPreflightTests(unittest.TestCase):
         opener.assert_not_called()
 
 if __name__=='__main__':unittest.main()
-
