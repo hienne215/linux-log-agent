@@ -24,6 +24,21 @@ async def limited(question, backend, scope, **kwargs):
 
 
 class OwnerTests(unittest.TestCase):
+    def test_evidence_preview_redacts_before_clipping_preserves_reference(self):
+        from agent.web import evidence_preview
+        from agent.coordinator import Evidence
+        item=evidence_preview(Evidence('actual-id','actual-source','MYSQL_PWD=synthetic-preview-canary\n'+'x'*2200))
+        self.assertEqual(item['id'],'actual-id');self.assertEqual(item['source'],'actual-source')
+        self.assertNotIn('synthetic-preview-canary',item['text'])
+        self.assertEqual(len(item['text']),2048);self.assertTrue(item['preview_truncated'])
+
+    def test_evidence_preview_retains_actual_observation_without_inventing_it(self):
+        from agent.web import evidence_preview
+        from agent.coordinator import Evidence
+        text='{"observed_at":"2026-12-12T00:00:00Z","excerpt":"actual observed state"}'
+        item=evidence_preview(Evidence('actual-id','actual-source',text))
+        self.assertEqual(item['text'],text);self.assertFalse(item['preview_truncated'])
+
     def test_model_is_15b_and_original_sync_default_preserved(self):
         from agent.llm.ollama import OllamaConfig
         from agent.read_only import ReadOnlySession
@@ -209,6 +224,7 @@ class SDKIntegrationTests(unittest.TestCase):
         self.assertTrue(state['citations']);self.assertTrue(set(state['citations']) <= {e['id'] for e in state['evidence']})
         # Existing fixture simulates systemctl behind the real collector; not a Linux run.
         self.assertEqual({e['source'] for e in state['evidence']},{'collector.service_status.systemctl.v1'})
+        self.assertTrue(all(e['text'] for e in state['evidence']))
         self.assertIn('Full canonical ledger',owner.artifact(job))
         self.assertFalse(sessions[0].cleanup_pending)
         self.assertIsNone(sessions[0].client._owner)

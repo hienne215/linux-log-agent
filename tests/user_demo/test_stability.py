@@ -77,6 +77,33 @@ class ConfigContextTests(unittest.TestCase):
         self.assertEqual(x['context_status'],'CONFIG_CHANGED');self.assertNotIn('line_preview',x)
 
 class ProjectionTests(unittest.TestCase):
+    def observations(self, *, config_error=True, matching_log=True):
+        from agent.coordinator import Evidence,Observation
+        diagnostic='duplicate listen in <demo>/conf/nginx.conf:13'
+        values=[('cfg','nginx.test.v1',diagnostic if config_error else 'syntax is ok'),
+                ('log','nginx.error_log.v1','[emerg] '+(diagnostic if matching_log else 'old unrelated failure')),
+                ('service','systemctl.user.v1','actual service state'),
+                ('http','http.loopback.v1','actual HTTP observation')]
+        return (Observation(tuple(Evidence(i,'collector.user_demo.'+source,json.dumps(dict(excerpt=text)))
+                                  for i,source,text in values)),)
+
+    def test_config_explanation_needs_only_actual_config_and_matching_log(self):
+        from agent.user_demo.session import project
+        observations=self.observations()
+        projected=project(observations)
+        self.assertEqual([e.id for e in projected[0].evidence],['cfg','log'])
+        self.assertEqual(len(observations[0].evidence),4)  # Full ledger unchanged.
+
+    def test_config_projection_never_pairs_an_unrelated_error(self):
+        from agent.user_demo.session import project
+        projected=project(self.observations(matching_log=False))
+        self.assertEqual([e.id for e in projected[0].evidence],['cfg'])
+
+    def test_non_config_failure_retains_log_service_and_http_for_explanation(self):
+        from agent.user_demo.session import project
+        projected=project(self.observations(config_error=False))
+        self.assertEqual([e.id for e in projected[0].evidence],['cfg','log','service','http'])
+
     def test_nginx_braces_are_known_grammar_not_malformed_embedded_json(self):
         from agent.user_demo.session import project
         from agent.coordinator import Evidence,Observation

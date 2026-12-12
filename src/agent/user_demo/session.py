@@ -60,10 +60,17 @@ def project(observations,context=None):
         diagnostic=diagnostic_line(json.loads(configs[-1].text).get('excerpt',''))
     journals=[e for e in all_items if e.source.endswith('journal.user.v1') and diagnostic and diagnostic_line(json.loads(e.text).get('excerpt',''))==diagnostic]
     logs=[e for e in all_items if e.source.endswith('nginx.error_log.v1') and any(marker in json.loads(e.text).get('excerpt','').lower() for marker in ('[error]','[emerg]'))]
-    chosen+=(journals[-1:] if journals else logs[-1:])
-    for suffix in ('systemctl.user.v1','http.loopback.v1'):
-        items=[e for e in all_items if e.source.endswith(suffix)]
-        if items:chosen.append(items[-1])
+    if diagnostic:
+        matching=[e for e in logs if diagnostic_line(json.loads(e.text).get('excerpt',''))==diagnostic]
+        chosen+=(journals[-1:] if journals else matching[-1:])
+        # Syntax explanation only: keep the actual error + matching log. Service
+        # and HTTP are already visible in the app and retained in the full ledger.
+        # An unrelated old error is never presented as the matching source.
+    else:
+        chosen+=logs[-1:]
+        for suffix in ('systemctl.user.v1','http.loopback.v1'):
+            items=[e for e in all_items if e.source.endswith(suffix)]
+            if items:chosen.append(items[-1])
     items=[]
     for e in chosen:
         data=json.loads(e.text);excerpt=data.get('excerpt','')

@@ -97,6 +97,12 @@ No synthetic fallback is used to turn a missing permission/baseline into success
 The VM must already have its reviewed runtime/reader/helper configuration; no
 VM reinstallation or privilege enablement is done by this integration.
 
+System evidence can be expanded in-place: original ID, source and a redacted
+text preview (up to 2,048 characters). A clipped preview is labelled; the complete
+validated ledger remains in the report. Text is displayed as data, never HTML.
+Cancellation, insufficient evidence, tool errors and unknown execution have
+distinct status messages. None is relabelled as successful diagnosis.
+
 ## Nine supported configuration faults
 
 `./scripts/demo break-config --fault NAME` supports:
@@ -136,6 +142,14 @@ press **Đọc trực tiếp · không AI**. A second AI request is never sent
 as an automatic retry. Model timeout/worker termination does not prove Ollama
 backend inference stopped. Four SDK calls and one file read are app-selected;
 there is no AI tool-selection accuracy metric in this fast demo.
+
+For a located syntax error, the explanation request contains the checked config
+diagnostic and a matching journal/error-log record, when one exists. Unrelated
+old errors are not substituted for a missing match. Service and HTTP observations
+remain visible in the application and in the complete report; they are omitted
+from this syntax-only model projection to reduce input. Other failure types still
+include service/HTTP/log context. Model, deadline, approval and retry limits are
+unchanged. A single fast response is not a latency or reliability guarantee.
 
 ## Security / oral-exam limitations
 

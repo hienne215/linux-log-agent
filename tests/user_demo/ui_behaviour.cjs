@@ -180,5 +180,26 @@ await test('tab labels keep demo/laptop/VM scope separate without commands',asyn
 await test('system reload restores the actual question/scope/target without dispatch',async()=>{
  const responses=hubResponses({id:'a'.repeat(32),phase:'done',status:'limited',mode:'chat',question:'Read disk on VM',scope:'disk',target_id:'vm',target:'VM',cleanup_pending:false});const h=harness(fixtures.normal,{responses});await h.ready();await h.click('tab-system');await h.ready();assert.equal(h.nodes['system-question'].value,'Read disk on VM');assert.equal(h.nodes['system-scope'].value,'disk');assert.equal(h.nodes['system-target'].value,'vm');assert.match(h.text('target-badge'),/VM/);assert.equal(h.requests.filter(r=>r.method==='POST').length,0);
 });
+await test('system evidence expands actual text safely, without interpreting HTML',async()=>{
+ const state={phase:'done',id:'a'.repeat(32),status:'limited',mode:'check',cleanup_pending:false,evidence:[{id:'observed',source:'actual-collector',text:'<script>untrusted text</script>',preview_truncated:true}]};
+ const h=harness(fixtures.normal,{responses:hubResponses(state)});await h.ready();await h.click('tab-system');await h.ready();const row=h.nodes['system-evidence'].children[0];assert.equal(row.tagName,'details');assert.equal(row.open,false);assert.match(row.textContent,/actual-collector/);assert.match(row.textContent,/<script>untrusted text<\/script>/);assert.match(row.textContent,/rút gọn/);assert.doesNotMatch(script,/innerHTML\s*=/);
+});
+await test('system cancellation, unknown and insufficient evidence have distinct status',async()=>{
+ for(const [phase,status,outcome,expected] of [['cancelled','cancelled','execution_unknown',/Đã hủy/],['done','limited','execution_unknown',/Chưa xác định kết quả/],['done','budget_exhausted','unknown',/Chưa xác định kết quả/],['done','budget_exhausted','response_received',/hết thời gian/],['done','data_policy','not_dispatched',/không hợp lệ/],['done','tool_error','response_received',/chưa kiểm tra được/],['done','insufficient_evidence','response_received',/Chưa đủ bằng chứng/]]){
+  const h=harness(fixtures.normal,{responses:hubResponses({phase,status,execution_state:outcome,id:'a'.repeat(32),cleanup_pending:false})});await h.ready();await h.click('tab-system');await h.ready();assert.match(h.text('system-status'),expected);
+ }
+});
+await test('rejected system request stays visible across polling and never retries',async()=>{
+ const h=harness(fixtures.normal,{responses:hubResponses(),error:'READ_ONLY_ONLY'});await h.ready();await h.click('tab-system');await h.ready();h.nodes['system-question'].value='restart nginx';await h.click('system-run');assert.match(h.text('system-status'),/Yêu cầu ghi bị từ chối/);
+ vm.runInContext('renderSystem({phase:"idle",cleanup_pending:false})',h.context);assert.match(h.text('system-status'),/Yêu cầu ghi bị từ chối/);assert.equal(h.requests.filter(r=>r.method==='POST').length,1);
+});
+await test('system polling preserves an expanded unchanged evidence and clears old data for a new run',async()=>{
+ const state={phase:'done',id:'a'.repeat(32),status:'concluded',cleanup_pending:false,evidence:[{id:'actual',source:'collector',text:'actual contents'}]};
+ const h=harness(fixtures.normal,{responses:hubResponses(state)});await h.ready();await h.click('tab-system');await h.ready();const row=h.nodes['system-evidence'].children[0];row.open=true;h.context.__same=state;vm.runInContext('renderSystem(__same)',h.context);assert.equal(h.nodes['system-evidence'].children[0],row);assert.equal(row.open,true);
+ vm.runInContext('renderSystem({phase:"running",id:"new",evidence:[]})',h.context);assert.doesNotMatch(h.text('system-evidence'),/actual contents/);
+});
+await test('AI deadline is clearly an explanation failure, not a failed restore',async()=>{
+ const s=structuredClone(fixtures.insufficient);s.audit={...s.audit,error:'DEADLINE_EXCEEDED',ai_available:false};const h=harness(s);await h.ready();assert.match(h.text('ai-note'),/AI đã hết thời gian chờ/);assert.doesNotMatch(h.text('ai-note'),/Chưa hoàn tất thao tác/);
+});
 console.log(count+' frontend checks PASS; fake HTTP/DOM only, no real actions.');
 })().catch(error=>{console.error(error);process.exitCode=1;});

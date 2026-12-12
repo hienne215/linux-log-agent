@@ -45,6 +45,13 @@ class WebError(Exception):
         super().__init__(code)
 
 
+def evidence_preview(evidence):
+    """Bounded redacted display copy; original validated ledger stays in report."""
+    text = _clean(evidence.text)
+    return dict(id=evidence.id, source=evidence.source, text=text[:2048],
+                preview_truncated=len(text)>2048)
+
+
 class DiagnosisOwner:
     """One non-daemon worker owns the event loop until full session cleanup ends.
 
@@ -155,7 +162,7 @@ class DiagnosisOwner:
                 self.report_text = artifact
                 self.state.update(phase='cancelled' if cancelled else 'done', status='cancelled' if cancelled else report.status,
                     text=text[:12000], conclusion=_clean(report.conclusion)[:2048],
-                    evidence=[{'id': e.id, 'source': e.source} for e in report.evidence],
+                    evidence=[evidence_preview(e) for e in report.evidence],
                     citations=list(report.citations), tools=list(results), tool_calls=report.tool_calls,
                     llm_turns=report.llm_turns, execution_state=report.execution_state,
                     cleanup_pending=False, report_available=True, trace=list(report.state_trace),
