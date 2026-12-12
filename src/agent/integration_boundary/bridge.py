@@ -31,6 +31,23 @@ class BoundaryError(Exception):
         super().__init__(code)
 
 
+class ToolResponseError(MCPClientError):
+    """Business error raised only after application-side envelope validation.
+
+    Remains compatible with binding callers catching MCPClientError. Raw peer
+    exceptions cannot impersonate this application-owned response marker.
+    """
+    CODES = frozenset({'PERMISSION_DENIED', 'NOT_FOUND', 'UNSUPPORTED', 'OUTPUT_LIMIT',
+                       'POLICY_DENIED', 'INVALID_INPUT', 'TIMEOUT', 'EXECUTION_UNKNOWN'})
+
+    def __init__(self, code):
+        if code not in self.CODES:
+            raise ValueError('INVALID_TOOL_ERROR')
+        super().__init__(code)
+        self.execution_state = ('unknown' if code in {'TIMEOUT', 'EXECUTION_UNKNOWN'}
+                                else 'response_received')
+
+
 def _json(value: Any, limit: int, code: str) -> str:
     def check(item, depth=0):
         if depth > 32:
@@ -121,13 +138,17 @@ class ToolBridge:
     is still independently required by StdioMCPClient. Redaction is mandatory.
     """
     def __init__(self, client: MCPClient, tools: tuple[TrustedTool, ...], *,
-                 redact: Callable[[str], str], budget: BridgeBudget | None = None):
+                 redact: Callable[[str], str], budget: BridgeBudget | None = None,
+                 proposal_only: frozenset[str] = frozenset()):
         if not callable(redact) or not isinstance(tools, tuple) or not tools or len(tools) > 64:
             raise BoundaryError("INVALID_CONFIG")
         self._budget = budget or BridgeBudget()
         if not isinstance(self._budget, BridgeBudget):
             raise BoundaryError("INVALID_CONFIG")
         self._client, self._redact = client, redact
+        if type(proposal_only) is not frozenset or not proposal_only<=frozenset({'restart_service'}):
+            raise BoundaryError('INVALID_CONFIG')
+        self._proposal_only=proposal_only
         self._tools: dict[str, TrustedTool] = {}
         self._validators = {}
         for tool in tools:
@@ -186,6 +207,9 @@ class ToolBridge:
 
     @staticmethod
     def _client_error(error: Exception) -> BoundaryError:
+        if isinstance(error, ToolResponseError):
+            return BoundaryError(error.code, 'tool', phase='result_received',
+                                 execution_state=error.execution_state)
         known = {"TIMEOUT", "DISCONNECTED", "TRANSPORT_ERROR", "PROTOCOL_ERROR",
                  "MALFORMED_RESULT", "RESULT_TOO_LARGE", "CLEANUP_TIMEOUT",
                  "NOT_CONNECTED", "BUSY", "TOOL_NOT_ALLOWED", "UNSUPPORTED_RESULT"}
@@ -317,7 +341,7 @@ class ToolBridge:
         self._phase, self._execution_state = "not_dispatched", "not_dispatched"
         if not isinstance(name, str) or name not in self._tools:
             raise BoundaryError("UNKNOWN_TOOL")
-        if not self._tools[name].read_only:
+        if not self._tools[name].read_only and name not in self._proposal_only:
             raise BoundaryError("WRITE_NOT_ALLOWED")
         if type(arguments) is not dict:
             raise BoundaryError("INVALID_ARGUMENTS")
@@ -367,6 +391,9 @@ class ToolBridge:
                 result = self._operation.result()
                 self._operation = None
             if isinstance(result, BoundaryError):
+                if result.layer == 'tool':
+                    self._phase = result.phase
+                    self._execution_state = result.execution_state
                 raise result
             self._phase, self._execution_state = "result_received", "response_received"
             if not isinstance(result, ToolResult) or type(result.is_error) is not bool:
@@ -394,6 +421,9 @@ class ToolBridge:
             self._safe_result = ToolMessage(name, content, result.is_error, budget_exhausted=exhausted)
             return self._safe_result
         except BoundaryError as error:
+            if error.layer == 'tool':
+                self._phase = error.phase
+                self._execution_state = error.execution_state
             error.phase, error.execution_state = self._phase, self._execution_state
             error.safe_result = self._safe_result
             raise

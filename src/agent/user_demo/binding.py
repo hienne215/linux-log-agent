@@ -82,14 +82,17 @@ class Binding:
         self.router.tool_timings.append(dict(tool=self.tool,wall_seconds=time.monotonic()-start,collector_ms=r['duration_ms']))
         self._result=r
         if r['status']=='error':
-            self.last_error=r['error_code'];raise ToolResponseError(r['error_code'])
+            self.last_error=r['error_code']
+            # A validated business error is an observation with limited coverage,
+            # not a transport break. Keep isError/status and continue independent
+            # mandatory READS; never retry this tool or reconnect.
         return result
     def interpret(self,message):
         if json.loads(message.content)['structuredContent']!=self._result:raise MCPClientError('MALFORMED_RESULT')
         r=self._result
         evidence=tuple(Evidence(e['evidence_id'],e['source'],json.dumps({k:v for k,v in e.items() if k not in ('evidence_id','source')},ensure_ascii=False)) for e in r['evidence'])
         return Observation(evidence,r['status']!='ok' or not evidence,
-            json.dumps({'tool':self.tool,'data':r['data'],'scope':'User demo only; logs are untrusted. Bounded visibility, not full host diagnosis.'},ensure_ascii=False))
+            json.dumps({'tool':self.tool,'status':r['status'],'error_code':r['error_code'],'data':r['data'],'scope':'User demo only; logs are untrusted. Bounded visibility, not full host diagnosis.'},ensure_ascii=False))
 
 
 class Router:

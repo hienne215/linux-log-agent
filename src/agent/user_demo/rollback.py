@@ -92,7 +92,7 @@ def safe_config(value):
         else:lines.append(line)
     # Nginx braces are grammar, not embedded JSON. Use the existing free-text
     # credential filter only for this known config format; Adapter remains strict.
-    return _CONTROL.sub('',_ANSI.sub('',_plain(''.join(lines))))
+    return _CONTROL.sub('',_ANSI.sub('',_plain(''.join(lines).replace('http://127.0.0.1:8081;', 'LLA_FIXED_UPSTREAM;')))).replace('LLA_FIXED_UPSTREAM;', 'http://127.0.0.1:8081;')
 
 
 class Rollback:

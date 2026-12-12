@@ -156,8 +156,8 @@ class ProgressTests(unittest.IsolatedAsyncioTestCase):
             kwargs['on_result']('check_config',dict(status='ok'))
             kwargs['on_result']('service_status',dict(status='ok'))
             return Report('limited'),{}
-        with patch('agent.user_demo.session.run_session',new=run):await diagnose('test',on_result=callback)
-        self.assertEqual([c.args[2] for c in callback.call_args_list],['ai','application'])
+        with patch('agent.user_demo.session.run_session',new=run):await diagnose('test',on_result=callback,direct=True)
+        self.assertEqual([c.args[2] for c in callback.call_args_list],['application','application','application'])
 
 class JournalTests(unittest.IsolatedAsyncioTestCase):
     async def test_current_invocation_filtered_before_output_cap(self):

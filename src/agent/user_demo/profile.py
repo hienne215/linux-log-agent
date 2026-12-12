@@ -70,7 +70,8 @@ http {{
         listen 127.0.0.1:8080;
         server_name localhost;
         add_header X-LLA-Instance lla-nginx-demo always;
-        location / {{ return 200 "Linux Log Agent user demo\\n"; }}
+        location / {{ proxy_pass http://127.0.0.1:8081; }}
+        location /files/ {{ root {root}/conf; }}
     }}
 }}
 ''').encode()
@@ -96,15 +97,25 @@ def allowed(data, root=ROOT):
         if token in (';','{','}'):
             if directive:
                 name=directive[0];args=directive[1:]
-                forbidden=('include','load_module','user','root','alias','ssl_certificate','ssl_certificate_key',
-                    'proxy_pass','fastcgi_pass','uwsgi_pass','scgi_pass','memcached_pass','resolver','perl','env')
+                forbidden=('load_module','user','alias','ssl_certificate','ssl_certificate_key',
+                    'fastcgi_pass','uwsgi_pass','scgi_pass','memcached_pass','resolver','perl','env')
                 if name in forbidden or 'lua' in name:raise DemoFailure('CONFIG_SCOPE_DENIED')
-                if name=='listen' and args!=['127.0.0.1:8080']:raise DemoFailure('CONFIG_SCOPE_DENIED')
+                if name=='listen' and args!=['127.0.0.1:8080']:
+                    # An invalid numeric port is safe to diagnose; valid alternate
+                    # listeners are forbidden. nginx -t (isolated network) rejects it.
+                    if len(args)!=1 or not re.fullmatch(r'127\.0\.0\.1:[0-9]{1,8}',args[0]) or 0<int(args[0].split(':')[-1])<=65535:raise DemoFailure('CONFIG_SCOPE_DENIED')
+                if name=='proxy_pass' and args!=['http://127.0.0.1:8081']:raise DemoFailure('CONFIG_SCOPE_DENIED')
+                if name=='root' and args!=[str(root/'conf')]:raise DemoFailure('CONFIG_SCOPE_DENIED')
+                if name=='include':
+                    if len(args)!=1:raise DemoFailure('CONFIG_SCOPE_DENIED')
+                    candidate=Path(args[0])
+                    if candidate.parent!=root/'conf' or not re.fullmatch(r'[a-zA-Z0-9_-]+\.conf',candidate.name) or candidate.exists() or candidate.is_symlink():raise DemoFailure('CONFIG_SCOPE_DENIED')
+                if name=='auth_basic_user_file' and args!=[str(root/'conf/missing-users')]:raise DemoFailure('CONFIG_SCOPE_DENIED')
                 if name in paths and (not args or args[0].strip('"\'')!=paths[name]):
                     raise DemoFailure('CONFIG_SCOPE_DENIED')
                 if name=='access_log' and args!=['off']:raise DemoFailure('CONFIG_SCOPE_DENIED')
                 # Arbitrary file paths in other directives are not admitted.
-                if any(('/' in a and a.strip('"\'') not in paths.values() and a!='/') for a in args):
+                if any(('/' in a and a.strip('"\'') not in {*paths.values(),str(root/'conf'),str(root/'conf/missing-users'),'http://127.0.0.1:8081'} and a not in ('/','/files/') and not (name=='include' and a in args)) for a in args):
                     raise DemoFailure('CONFIG_SCOPE_DENIED')
             directive=[]
         else:directive.append(token)
@@ -118,6 +129,7 @@ def sandbox(*, test=False, root=ROOT):
     args=['/usr/bin/bwrap','--unshare-pid','--new-session','--die-with-parent',
         '--ro-bind','/','/','--tmpfs','/home','--tmpfs','/run','--tmpfs','/tmp',
         '--proc','/proc','--dev','/dev']
+    if test:args.insert(1,'--unshare-net')
     for path in reversed(root.parents):
         if str(path) not in ('/','/home'):args+=['--dir',str(path)]
     args+=['--dir',str(root),'--ro-bind',str(root/'conf'),str(root/'conf'),

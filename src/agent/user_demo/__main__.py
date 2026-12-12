@@ -21,6 +21,9 @@ def unit_text():
 def deployment():
     ready();saved=json.loads(private_read(ROOT/'deployment.json'))
     if saved.get('unit_sha256')!=digest(private_read(UNIT_FILE)):raise DemoFailure('UNIT_CHANGED')
+    from .runtime import BACKEND_FILE
+    if saved.get('backend_sha256') or BACKEND_FILE.exists():
+        if saved.get('backend_sha256')!=digest(private_read(BACKEND_FILE)):raise DemoFailure('BACKEND_UNIT_CHANGED')
     return saved
 
 
@@ -134,6 +137,11 @@ def report_artifact(report,results,audit):
     artifact+='\n## Tool ownership\n\n| Tool | Chọn bởi |\n|---|---|\n'
     for row in rows:
         artifact+='| '+row['tool']+' | '+('AI chọn' if row['origin']=='ai' else 'ứng dụng thêm')+' |\n'
+    if audit.get('recommendation'):
+        import html,json
+        artifact+='\n## Ứng dụng đề xuất — không phải AI, chưa thực thi\n\n'+html.escape(audit['recommendation']['summary'])+'\n\n'+html.escape(audit['recommendation']['suggestion'])+'\n'
+        artifact+='\n## Error log riêng — ứng dụng đọc trực tiếp, không phải MCP tools/call\n\n<pre>'+html.escape(json.dumps(audit.get('local_log'),ensure_ascii=False,indent=2))+'</pre>\n'
+        if not audit.get('ai_available'):artifact+='\nKhông có giải thích AI hợp lệ; phần bằng chứng/đề xuất vẫn do ứng dụng cung cấp.\n'
     if audit.get('unused_ai_proposals'):
         artifact+='\nNative batch có đề xuất thêm đã được kiểm tra rồi bỏ; ứng dụng không replay queue đó.\n'
     if len(artifact.encode('utf-8'))>70000:raise DemoFailure('OUTPUT_LIMIT')
@@ -144,17 +152,23 @@ async def execute(args):
     if args.command=='warmup':
         from .model import warmup
         print(json.dumps(warmup(),ensure_ascii=False));return 0
-    if args.command=='setup':await setup();return 0
+    if args.command in ('prepare','setup'):
+        from .runtime import prepare
+        await prepare();print('DEMO READY — chỉ hai user units riêng; HTTP 8080/backend 8081.');return 0
+    if args.command=='preflight':
+        from .runtime import preflight
+        print(json.dumps(preflight(),ensure_ascii=False));return 0
+    if args.command=='cleanup':
+        from .runtime import backend_ctl
+        if await systemctl('stop') or await backend_ctl('stop'):raise DemoFailure('STOP_FAILED')
+        print('Đã dừng hai user units demo; cấu hình/lịch sử vẫn giữ nguyên.');return 0
     deployment()
     if args.command in ('start','stop','restart'):
         code=await systemctl(args.command);print('USER SERVICE '+args.command+' exit='+str(code)+'; không tự gửi lại.');return 0 if code==0 else 1
     if args.command=='reset':
         if not args.confirm_reset:raise DemoFailure('CONFIRM_RESET_REQUIRED')
-        if await systemctl('stop'):raise DemoFailure('STOP_FAILED')
-        replace_config(template());await systemctl('reset-failed')
-        if await systemctl('start'):raise DemoFailure('RESET_START_FAILED')
-        await wait_http()
-        await checkpoint();print('RESET PASS — chỉ instance demo; lịch sử được giữ.');return 0
+        from .runtime import reset
+        await reset();print('RESET PASS — bản tốt và backend demo đã hoạt động.');return 0
     if args.command=='break-config':
         if not args.confirm_break:raise DemoFailure('CONFIRM_BREAK_REQUIRED')
         data=ready();changed=data.replace(b'worker_connections 64;',b'worker_connections not_a_number;',1)
@@ -181,7 +195,7 @@ async def execute(args):
 def main(argv=None):
     p=argparse.ArgumentParser(description='Nginx user-demo riêng trên 127.0.0.1:8080; không sudo, không Nginx hệ thống.',allow_abbrev=False)
     sub=p.add_subparsers(dest='command',required=True)
-    for name in ('setup','start','stop','restart','checkpoint','evaluate','warmup'):sub.add_parser(name)
+    for name in ('setup','prepare','preflight','cleanup','start','stop','restart','checkpoint','evaluate','warmup'):sub.add_parser(name)
     b=sub.add_parser('break-config');b.add_argument('--confirm-break',action='store_true')
     b=sub.add_parser('reset');b.add_argument('--confirm-reset',action='store_true')
     d=sub.add_parser('diagnose');d.add_argument('--question',default=QUESTION);d.add_argument('--direct',action='store_true')
@@ -192,7 +206,7 @@ def main(argv=None):
             from .web import main as web_main
             return web_main(args.port)
         from .rollback import operation_lock
-        if args.command=='setup':return asyncio.run(execute(args))
+        if args.command in ('setup','prepare'):return asyncio.run(execute(args))
         with operation_lock():return asyncio.run(execute(args))
     except KeyboardInterrupt:print('Đã hủy; không tự gửi lại thao tác.',file=sys.stderr);return 130
     except Exception as e:

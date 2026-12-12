@@ -1,0 +1,17 @@
+#!/bin/sh
+# Local venv only. Never installs Ubuntu packages, invokes sudo or changes services.
+set -eu
+cd "$(dirname "$0")/.."
+PYTHON312=${PYTHON312:-python3.12}
+if ! command -v "$PYTHON312" >/dev/null 2>&1; then
+    printf '%s\n' 'Python 3.12 chưa có trên PATH. Đặt PYTHON312 thành đường dẫn Python 3.12 đã cài rồi chạy lại.' >&2
+    exit 2
+fi
+"$PYTHON312" -B -c 'import sys; assert sys.version_info[:2] == (3,12), "Python 3.12 required"'
+if [ -e .venv ]; then
+    printf '%s\n' '.venv đã tồn tại; không ghi đè. Dùng môi trường hiện tại hoặc chọn checkout mới.' >&2
+    exit 2
+fi
+"$PYTHON312" -m venv .venv
+.venv/bin/python -B -m pip install -c requirements-demo.lock -e '.[mcp,control,test]'
+printf '%s\n' 'Cài venv xong. Chạy ./scripts/demo prepare, sau đó ./scripts/demo.'

@@ -46,10 +46,11 @@ class WebTests(unittest.TestCase):
         self.assertNotIn('<script>',text);self.assertIn('&lt;script&gt;',text)
         self.assertEqual(report.status,'limited');self.assertEqual(report.conclusion,'Data coverage limited')
 
-    def test_warmup_failure_blocks_ai_without_mock_fallback(self):
+    def test_warmup_failure_keeps_evidence_path_without_mock_fallback(self):
         self.owner.model_error='MODEL_DIGEST_MISMATCH'
-        self.assertEqual(self.request('/api/diagnose',dict(question='diagnose',direct=False),self.auth())[0],503)
-        self.assertIsNone(self.owner.worker)
+        with patch.object(self.owner,'_work') as work:
+            self.assertEqual(self.request('/api/diagnose',dict(question='diagnose',direct=False),self.auth())[0],202)
+            self.owner.worker.join();work.assert_called_once()
         with patch.object(self.owner,'_work') as work:
             self.assertEqual(self.request('/api/diagnose',dict(question='read',direct=True),self.auth())[0],202)
             self.owner.worker.join();work.assert_called_once()

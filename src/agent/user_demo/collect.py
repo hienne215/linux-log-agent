@@ -82,16 +82,21 @@ async def journal(arguments):
     # Read the actual user-unit journal. Capture real entry time, source and cursor.
     meta_code,meta_out,_=await run(('/usr/bin/systemctl','--user','show','--property=InvocationID','--value',UNIT))
     invocation=meta_out.decode('ascii').strip() if meta_code==0 else ''
-    if not re.fullmatch('[a-f0-9]{32}',invocation):raise DemoFailure('UNSUPPORTED')
+    current=bool(re.fullmatch('[a-f0-9]{32}',invocation) and invocation!='0'*32)
     # Filter at source BEFORE bounded stdout, not after fetching many old runs.
     code,out,err=await run(('/usr/bin/journalctl','--user','--no-pager','-q','-o','json',
-        '--user-unit='+UNIT,'--since='+arguments['since'],'--until='+arguments['until'],'-n','50',
-        '_SYSTEMD_INVOCATION_ID='+invocation))
+        '--output-fields=__REALTIME_TIMESTAMP,__CURSOR,_SYSTEMD_USER_UNIT,_SYSTEMD_INVOCATION_ID,MESSAGE,PRIORITY','--user-unit='+UNIT,'--since='+arguments['since'],'--until='+arguments['until'],'-n','50',
+        *(('_SYSTEMD_INVOCATION_ID='+invocation,) if current else ())))
     if code:raise DemoFailure('PERMISSION_DENIED')
     entries=[];evidence=[]
-    for raw in out.splitlines():
-        row=json.loads(raw)
-        if row.get('_SYSTEMD_USER_UNIT')!=UNIT or row.get('_SYSTEMD_INVOCATION_ID')!=invocation:continue
+    rows=[json.loads(raw) for raw in out.splitlines()]
+    if not current:
+        # Stopped units can clear InvocationID. Use only the latest ACTUALLY
+        # observed invocation in the unit-scoped window, never invent an ID.
+        eligible=[r for r in rows if r.get('_SYSTEMD_USER_UNIT')==UNIT and re.fullmatch('[a-f0-9]{32}',str(r.get('_SYSTEMD_INVOCATION_ID','')))]
+        invocation=eligible[-1]['_SYSTEMD_INVOCATION_ID'] if eligible else None
+    for row in rows:
+        if row.get('_SYSTEMD_USER_UNIT')!=UNIT or not invocation or row.get('_SYSTEMD_INVOCATION_ID')!=invocation:continue
         message=row.get('MESSAGE');micros=row.get('__REALTIME_TIMESTAMP');cursor=row.get('__CURSOR')
         if not isinstance(message,str) or not isinstance(micros,str) or not micros.isdecimal():raise DemoFailure('MALFORMED_RESULT')
         at=datetime.fromtimestamp(int(micros)/1000000,timezone.utc).isoformat(timespec='microseconds').replace('+00:00','Z')

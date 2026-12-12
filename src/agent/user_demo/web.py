@@ -25,7 +25,7 @@ class Workspace:
             if kind=='diagnose':
                 if type(body) is not dict or set(body)!={'question','direct'} or type(body['direct']) is not bool or type(body['question']) is not str or not 0<len(body['question'].encode())<=2048:
                     raise WebError('INVALID_REQUEST')
-                if not body['direct'] and self.model_error:raise WebError('MODEL_NOT_READY',503)
+                # Model unavailability disables explanation, never direct evidence.
                 from agent.llm.redaction import _clean
                 body=dict(body,question=_clean(body['question']))
             elif kind=='propose':
@@ -52,9 +52,11 @@ class Workspace:
                     observed[name]=result
                     with self.lock:
                         self.state['timeline'].append(dict(kind='tool',tool=name,origin=origin,result=result))
-                        self.state.update(results=deepcopy(observed),extraction=with_context(observed))
+                        from .advice import recommend
+                        canonical={k:v for k,v in observed.items() if k!='read_demo_error_log'}
+                        self.state.update(results=deepcopy(canonical),extraction=with_context(canonical),recommendation=recommend(canonical,observed.get('read_demo_error_log')))
                 with operation_lock():
-                    report,results,audit=await diagnose(body['question'],direct=body['direct'],on_result=progress)
+                    report,results,audit=await diagnose(body['question'],direct=body['direct'],on_result=progress,ai_unavailable=self.model_error)
                 from .__main__ import report_artifact
                 from agent.cli.report_store import save_report
                 from uuid import uuid4
@@ -63,11 +65,11 @@ class Workspace:
                 origins={x['tool']:x['origin'] for x in audit['selected']}
                 timeline=[dict(kind='question',text=body['question'])]
                 for name in [x['tool'] for x in audit['selected']] if audit['selected'] else results:
-                    r=results.get(name)
+                    r=results.get(name) if name!='read_demo_error_log' else audit.get('local_log')
                     if r:timeline.append(dict(kind='tool',tool=name,origin=origins.get(name,'application'),result=r))
                 timeline.append(dict(kind='conclusion',text=audit.get('ai_text') or report.conclusion,limitation='Journal chỉ phản ánh invocation/cửa sổ đọc được; chưa xác nhận toàn bộ lịch sử hoặc mọi nguyên nhân.' if report.status=='limited' else '',citations=list(report.citations),status=report.status))
                 with self.lock:
-                    self.report=artifact;self.state.update(timeline=timeline,results=results,audit=audit,extraction=audit.get('extraction'),report=str(path),status=report.status)
+                    self.report=artifact;self.state.update(timeline=timeline,results=results,audit=audit,extraction=audit.get('extraction'),recommendation=audit.get('recommendation'),report=str(path),status=report.status)
             elif kind=='propose':await self.rollback.propose()
             else:await self.rollback.rollback_config(body['action_id'],body['confirmation'])
         try:
@@ -124,6 +126,21 @@ def main(port=8766):
     if os.geteuid()==0 or not 1024<=port<=65535:print('ROOT_OR_PORT_DENIED');return 2
     from .__main__ import deployment
     deployment();owner=Workspace()
+    # Claim the single UI port before any model request, not after warmup.
+    try:server=Server(port,owner)
+    except OSError:print('PORT_BUSY — không dừng ứng dụng khác.');return 2
+    from .runtime import web_identity
+    from .profile import exclusive
+    from uuid import uuid4
+    pending=ROOT/'run'/('web-'+uuid4().hex)
+    exclusive(pending,json.dumps(web_identity()).encode());os.replace(pending,ROOT/'run/web-owner.json')
+    from .runtime import preflight
+    try:owner.state['preflight']=preflight()
+    except Exception as e:
+        # Runtime/checkout safety failures block startup. Model absence is
+        # represented by model_ready=False and never blocks core reads.
+        server.server_close();(ROOT/'run/web-owner.json').unlink(missing_ok=True)
+        print(getattr(e,'code','PREFLIGHT_FAILED'));return 2
     from .model import warmup,DEFAULT_MODEL
     owner.state['model']=DEFAULT_MODEL
     print('Đang nạp sẵn model; chưa gửi câu hỏi hoặc gọi công cụ…',flush=True)
@@ -131,10 +148,10 @@ def main(port=8766):
     except DemoFailure as e:
         owner.model_error=e.code;owner.state['warmup_error']=e.code
     print('Nạp model: '+str(owner.state.get('warmup',owner.state.get('warmup_error'))),flush=True)
-    try:server=Server(port,owner)
-    except OSError:print('PORT_BUSY — không dừng ứng dụng khác.');return 2
     print('Nginx user demo — '+server.origin+' · chỉ '+UNIT+' · Ctrl+C để đóng',flush=True)
+    import signal
+    old=signal.signal(signal.SIGTERM,lambda *_:threading.Thread(target=server.shutdown).start())
     try:server.serve_forever(poll_interval=.2)
     except KeyboardInterrupt:pass
-    finally:server.server_close();owner.close()
+    finally:server.server_close();owner.close();signal.signal(signal.SIGTERM,old);(ROOT/'run/web-owner.json').unlink(missing_ok=True)
     return 0
