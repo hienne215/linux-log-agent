@@ -112,7 +112,7 @@ def text_summary(report,results,audit):
     lines+=['\nStatus: '+report.status+'; AI requests: '+str(audit['model_requests'])+'; tool calls: '+str(report.tool_calls),
         'Cleanup pending: '+str(report.cleanup_pending)]
     if audit.get('error'):lines.append('Safe model error: '+audit['error']+' / '+str(audit.get('reason')))
-    if audit['model_requests'] and not audit['paired_citations']:
+    if audit['model_requests'] and audit.get('extraction') and audit['extraction'].get('log_matched') and not audit['paired_citations']:
         lines.append('Chưa đủ: kết luận chưa dẫn cả evidence nginx -t và journal user; không coi là chẩn đoán đầy đủ.')
     return '\n'.join(lines)
 
@@ -128,6 +128,8 @@ def report_artifact(report,results,audit):
         safe=_CONTROL.sub('',_ANSI.sub('',_clean(audit['ai_text'])))
         safe=_MARKDOWN.sub(r'\\\1',html.escape(safe,quote=True))
         artifact+='\n## Diễn giải AI — chưa xác minh ngữ nghĩa\n\n> '+safe.replace('\n','\n> ')+'\n'
+    if audit.get('ai_mode')=='explain_application_findings':
+        artifact+='\nAI chỉ diễn giải nhận định dựa trên bằng chứng của ứng dụng; đây không phải chẩn đoán độc lập hoặc xác minh ngữ nghĩa.\n'
     if audit.get('extraction'):
         x=audit['extraction']
         artifact+='\n## Ứng dụng trích xuất (không phải AI)\n\n'

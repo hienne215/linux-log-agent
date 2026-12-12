@@ -43,7 +43,8 @@ In another terminal in this same checkout:
 
 Ask the web UI: “Why did the demo stop? Explain the configuration error.”
 Actual `nginx -t`, user journal, service status, HTTP and the private error-log tail
-appear before the optional AI explanation. File/line and suggested handling are
+appear before the optional AI explanation. AI paraphrases the labelled application findings, not an independent diagnosis.
+File/line and suggested handling are
 labelled **application extraction/advice**, never model accuracy.
 The desktop page groups service/syntax/HTTP/log results in one status bar.
 It shows application advice and a labelled tool timeline, with evidence behind disclosures.

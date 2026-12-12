@@ -75,6 +75,11 @@ def recommend(results,log=None):
         elif sum('[error]' in text.lower() for text in texts)>=3:
             cause='log_errors';title='Có nhiều dòng lỗi trong phần error log đọc được.'
             action='Đọc từng dòng log và URL liên quan; số dòng trong tail không phải tỷ lệ lỗi toàn hệ thống.'
+            # open() without request context may be a missing include/config.
+            # Only an actual HTTP request in the same line identifies a web file.
+            if any(re.search(r'open\(\).*failed \(2: No such file or directory\).*request: "(?:GET|HEAD) /',text,re.I) for text in texts):
+                title='Error log ghi nhận tệp web được yêu cầu không tồn tại; cấu hình qua nginx -t.'
+                action='Đối chiếu URL và tệp nội dung được yêu cầu; chưa có bằng chứng phải khôi phục cấu hình.'
         elif checks.get('overall_result')=='pass':
             cause='healthy';title='Nginx demo đang chạy; cấu hình hợp lệ và HTTP phản hồi tốt.'
             action='Chưa cần khôi phục. Kết quả chỉ áp dụng cho instance demo.'

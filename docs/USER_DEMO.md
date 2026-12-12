@@ -19,10 +19,16 @@ Results are timestamped snapshots; press check to refresh after an external edit
 
 One additional local application file read is labelled separately; it is not
 `query_journal`, a new canonical tool, or AI-selected dispatch. AI is optional and
-only explains evidence in one request (at most 14 seconds including worker
+only explains application findings and their evidence in one request (at most 14 seconds including worker
 startup, bounded by the remainder of the 120-second diagnosis budget). Cleanup
 keeps its separate owner; this is not a hard wall-clock SLA.
 Application extraction, advice and AI output remain separate in UI/reports.
+The model is given the actual application recommendation, labelled on the wire;
+it paraphrases that finding rather than claiming an independent diagnosis. Its
+explanation quality must not be reported as unaided diagnostic/tool accuracy.
+Without evidence no explanation request is sent. A located syntax failure with
+an available matching log requires citations to both real sources; missing
+citations hide the optional explanation, never invent a reference or retry.
 
 ## Start / diagnose / restore
 

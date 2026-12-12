@@ -150,7 +150,8 @@ class ProgressTests(unittest.IsolatedAsyncioTestCase):
         from agent.user_demo.session import diagnose
         from agent.coordinator import Report,Decision
         from unittest.mock import patch
-        with patch('agent.user_demo.session.run_session',new=AsyncMock(return_value=(Report('limited'),{}))),patch('agent.user_demo.advice.read_error_log',return_value=dict(evidence=[],data=dict(count=0))),patch('agent.user_demo.session.AsyncDecisionSource.choose',new=AsyncMock(return_value=Decision(conclusion='Kiểm tra cấu hình Ng',citations=()))) as choose:
+        results=dict(check_config=dict(status='ok',data=dict(valid=True),evidence=[dict(evidence_id='cfg',source=SOURCE+'nginx.test.v1',excerpt='syntax is ok')]))
+        with patch('agent.user_demo.session.run_session',new=AsyncMock(return_value=(Report('limited'),results))),patch('agent.user_demo.advice.read_error_log',return_value=dict(evidence=[],data=dict(count=0))),patch('agent.user_demo.session.AsyncDecisionSource.choose',new=AsyncMock(return_value=Decision(conclusion='Kiểm tra cấu hình Ng',citations=('cfg',)))) as choose:
             report,actual,audit=await diagnose('Explain')
         choose.assert_awaited_once();self.assertFalse(audit['ai_available'])
         self.assertEqual(audit['error'],'EXPLANATION_INCOMPLETE');self.assertEqual(audit['ai_text'],'')
@@ -158,7 +159,7 @@ class ProgressTests(unittest.IsolatedAsyncioTestCase):
         from agent.user_demo.session import diagnose
         from agent.coordinator import Report,Decision
         from unittest.mock import patch
-        results=dict(check_config=dict(status='ok',data=dict(valid=True),evidence=[]))
+        results=dict(check_config=dict(status='ok',data=dict(valid=True),evidence=[dict(evidence_id='cfg',source=SOURCE+'nginx.test.v1',excerpt='syntax is ok')]))
         with patch('agent.user_demo.session.run_session',new=AsyncMock(return_value=(Report('limited'),results))),patch('agent.user_demo.advice.read_error_log',return_value=dict(evidence=[],data=dict(count=0))),patch('agent.user_demo.session.AsyncDecisionSource.choose',new=AsyncMock(return_value=Decision(conclusion='Có lỗi cấu hình.',citations=()))) as choose:
             report,actual,audit=await diagnose('Explain actual evidence')
         choose.assert_awaited_once();self.assertEqual(actual,results)

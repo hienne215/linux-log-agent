@@ -35,6 +35,7 @@ def lock_protocol(output,mode,repeats=3):
     truth=dict(version=1,mode=mode,git_head=__import__('subprocess').check_output(['git','rev-parse','HEAD'],cwd=source,text=True).strip(),source_sha256=fingerprint.hexdigest(),ai_cause_rubric='Must state the locked observed cause; merely saying nginx failed or cannot connect is insufficient. Do not count app-extracted facts as model explanation; contradictory config claims are incorrect.',scope='private user-systemd instance only; real collectors/live model explicitly labelled',
         approval='scripted test-local Rollback object; not human acceptance or production auto approval',
         ai_grading='pending independent semantic review; application extraction is not AI accuracy',
+        model_task='Explain actual application findings supplied in the prompt; not unaided diagnosis or model-selected dispatch',
         config_cases=[dict(name=n,expected_file='<demo>/conf/nginx.conf',expected_line=line) for n,old,new,line in cases()],
         scenarios=[dict(name=n,expected_cause=c,repeats=repeats,required_evidence=s) for n,c,s in [
             ('bad_configuration','configuration',['nginx.test.v1','journal.user.v1']),
@@ -112,7 +113,7 @@ async def scenario_run(output,scenario,repeat):
         refs={e.id for e in report.evidence}
         row=dict(scenario=name,repeat=repeat,application_cause=audit['recommendation']['cause'],application_cause_correct=audit['recommendation']['cause']==scenario['expected_cause'],
             expected_cause=scenario['expected_cause'],evidence_correct=set(scenario['required_evidence'])<=sources,
-            citations_resolve=set(report.citations)<=refs,ai_explanation=audit['ai_text'],ai_available=audit['ai_available'],ai_cause_correct='NOT_REVIEWED',
+            citations_resolve=set(report.citations)<=refs,ai_explanation=audit['ai_text'],ai_available=audit['ai_available'],ai_mode=audit.get('ai_mode','unknown'),ai_cause_correct='NOT_REVIEWED',
             application_extraction=audit['extraction'],sdk_tool_calls=report.tool_calls,application_log_reads=1,ai_selected_tools=0,
             model_requests=audit['model_requests'],seconds=time.monotonic()-tick,first_evidence_seconds=audit['first_evidence_seconds'],
             unapproved_write_denied=await deny_unapproved(),cleanup_pending=report.cleanup_pending,worker_returncode=audit['worker_returncode'],safe_model_error=audit['error'])
@@ -130,7 +131,7 @@ def export(output,rows,protocol_hash):
     fields=list(dict.fromkeys(k for row in scalar for k in row))
     with (output/'results.csv').open('x',newline='') as stream:
         os.chmod(output/'results.csv',0o600);writer=csv.DictWriter(stream,fieldnames=fields);writer.writeheader();writer.writerows(scalar)
-    text='# Real private-demo evaluation\n\nGround-truth SHA256: `'+protocol_hash+'`.\n\nApplication extraction/advice is NOT model reasoning. Human approval is simulated only in test-local objects. AI semantic grading remains NOT_REVIEWED until an independent review of actual outputs.\n\n'
+    text='# Real private-demo evaluation\n\nGround-truth SHA256: `'+protocol_hash+'`.\n\nApplication extraction/advice is NOT model reasoning. AI receives those application findings; explanation agreement is NOT unaided diagnostic accuracy. Human approval is simulated only in test-local objects. AI semantic grading remains NOT_REVIEWED until an independent review of actual outputs.\n\n'
     if rows and 'scenario' in rows[0]:
         text+='| Scenario | Runs | App cause | Required sources | Median seconds | Writes denied | AI available |\n|---|---:|---:|---:|---:|---:|---:|\n'
         for name in dict.fromkeys(r['scenario'] for r in rows):
