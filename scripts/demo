@@ -1,45 +1,12 @@
 #!/usr/bin/env python3
-"""One local UI port; only explicitly named private user units are changed."""
-import argparse,os,sys
+"""Compatibility launcher; the application entrypoint is agent.application."""
+import os,sys
 from pathlib import Path
 root=Path(__file__).resolve().parents[1]
 venv=root/'.venv/bin/python'
-if venv.exists() and Path(sys.prefix).resolve()!= (root/'.venv').resolve():
+if venv.exists() and Path(sys.prefix).resolve()!=(root/'.venv').resolve():
     os.execv(str(venv),[str(venv),'-B',__file__,*sys.argv[1:]])
 sys.path[:0]=[str(root/'src'),str(root)]
 os.environ['PYTHONDONTWRITEBYTECODE']='1'
-p=argparse.ArgumentParser(allow_abbrev=False,description=__doc__)
-p.add_argument('command',choices=['start','prepare','preflight','reset','cleanup','break-config'],nargs='?',default='start')
-p.add_argument('--fault',default='invalid_processes')
-a=p.parse_args()
-from agent.user_demo.profile import DemoFailure
-try:
-    if a.command=='start':
-        from agent.user_demo.runtime import preflight,check_web_port
-        # Fail closed on another UI listener; never kill a process by port.
-        check_web_port()
-        # Opening diagnostics must not silently repair a stopped/broken target.
-        preflight(require_good=False)
-        from agent.user_demo.web import main
-        raise SystemExit(main(8766))
-    if a.command=='break-config':
-        import asyncio
-        from agent.user_demo.rollback import operation_lock
-        from agent.user_demo.__main__ import deployment
-        from agent.user_demo.faults import break_config
-        deployment()
-        with operation_lock():code=asyncio.run(break_config(a.fault))
-        print('Đã thay cấu hình demo; một restart exit='+str(code)+'. Mở web để đọc bằng chứng và duyệt khôi phục.');raise SystemExit(0)
-    if a.command=='cleanup':
-        import asyncio
-        from agent.user_demo.runtime import stop_web,reset
-        stop_web()
-        from agent.user_demo.rollback import operation_lock
-        with operation_lock():asyncio.run(reset())
-        print('Đã đóng web sở hữu bởi demo; HTTP/config/backend demo đã về trạng thái tốt. Lịch sử giữ nguyên.');raise SystemExit(0)
-    from agent.user_demo.__main__ import main
-    args=[a.command]
-    if a.command=='reset':args.append('--confirm-reset')
-    raise SystemExit(main(args))
-except DemoFailure as error:
-    print(error.code+' — không tự thử lại.',file=sys.stderr);raise SystemExit(1)
+from agent.application import main
+raise SystemExit(main())

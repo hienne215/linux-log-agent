@@ -34,5 +34,5 @@ control_plane = ["README.md"]
 
 [project.scripts]
 lla-demo = "agent.cli.__main__:main"
-linux-log-agent = "agent.read_only:main"
+linux-log-agent = "agent.application:main"
 linux-log-action = "control_plane.command:main"

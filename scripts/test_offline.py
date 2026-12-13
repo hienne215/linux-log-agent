@@ -27,10 +27,11 @@ LEGACY_ARCHIVE_SHA256 = 'b434b918388bded42613f0aa1dd2a0adc23a7b70b803840df6e679a
 
 def source_digest(root=ROOT):
     digest = hashlib.sha256()
-    paths = [root / 'pyproject.toml', root / 'mock_mcp_server.py', root / 'run_mcp_server.py']
+    paths = [root / name for name in ('pyproject.toml','mock_mcp_server.py','run_mcp_server.py',
+             'requirements-demo.lock','requirements.txt') if (root/name).is_file()]
     for name in ('src', 'schemas', 'scripts', 'tests'):
         paths.extend(path for path in (root / name).rglob('*') if path.is_file()
-                     and '__pycache__' not in path.parts and path.suffix in {'.py', '.json', '.txt', '.md', '.sh'})
+                     and '__pycache__' not in path.parts and (name=='scripts' or path.suffix in {'.py', '.json', '.txt', '.md', '.sh', '.html', '.toml', '.lock'}))
     fixture = root / 'tests/fixtures/canonical-r1-sdk.tar.gz'
     if fixture.is_file():
         paths.append(fixture)
@@ -176,6 +177,8 @@ def main(argv=None):
         scope='OFFLINE ONLY: mock HTTP, synthetic SDK stdio, mock D-Bus; no live LLM or host diagnostics',
         formal_acceptance='NOT ESTABLISHED', accuracy='NOT_EVALUABLE', source='current local checkout, including uncommitted changes',
         legacy_sdk_fixture_revision=LEGACY_FIXTURE,
+        git_head=subprocess.check_output(['git','rev-parse','HEAD'],cwd=ROOT,text=True).strip(),
+        git_dirty=bool(subprocess.check_output(['git','status','--porcelain'],cwd=ROOT,text=True).strip()),
         source_sha256=before, source_unchanged_during_run=unchanged,
         excluded_directories=dict(benchmarks='historical benchmarks not rerun', smoke='manual live inference drivers',
                                   mcp_smoke='manual scripts, not pytest cases; current SDK covered by other suites'),

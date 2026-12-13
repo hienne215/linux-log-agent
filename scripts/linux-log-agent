@@ -8,4 +8,4 @@ if [ ! -x "$PYTHON" ]; then
 fi
 export PYTHONPATH="$ROOT/src:$ROOT${PYTHONPATH:+:$PYTHONPATH}"
 export PYTHONDONTWRITEBYTECODE=1
-exec "$PYTHON" -B -m agent.read_only "$@"
+exec "$PYTHON" -B -m agent.application "$@"

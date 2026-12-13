@@ -1,6 +1,7 @@
 # Linux Log Agent — evidence-based Nginx recovery
 
-The supported presentation route is **one web UI at http://127.0.0.1:8766/**.
+The supported application command is **`linux-log-agent`**, opening one web UI at
+**http://127.0.0.1:8766/**. `linux-log-agent cli` explicitly retains the older terminal mode.
 It diagnoses and restores only `lla-nginx-demo.service`, an unprivileged
 `systemctl --user` Nginx on `127.0.0.1:8080`, with its own backend on
 `127.0.0.1:8081`. System Nginx, port 80 and old VM components are untouched.
@@ -13,11 +14,16 @@ unprivileged user namespaces, and Ollama on `127.0.0.1:11434` with the pinned
 `qwen2.5:1.5b` model. No root installation is performed by these commands.
 If Python 3.12 is not on PATH, set `PYTHON312` to its existing executable before running `scripts/setup-demo`. The installer refuses to overwrite an existing venv and uses `requirements-demo.lock` to reproduce the tested dependency versions.
 Keep checkout paths free of spaces. Existing unrelated listeners are never killed.
+The launcher installer changes only `~/.local/bin/linux-log-agent`; an old link/file
+is retained in `~/.local/state/linux-log-agent/launcher-backups/`. It never edits
+the old repository. Make sure `~/.local/bin` is on PATH. `./scripts/demo` remains
+a compatibility alias to the same application entrypoint, not a second application.
 
 ```bash
 ./scripts/setup-demo
-./scripts/demo prepare
-./scripts/demo
+./scripts/install-launcher   # user-only command; preserves any previous launcher
+linux-log-agent prepare
+linux-log-agent
 ```
 
 `prepare` is an explicit operator command: backs up/rebinds only the two named demo
@@ -68,10 +74,13 @@ cleanup blocks another operation; it is not converted into success.
 ```
 
 Full instructions, safe fault names, limitations and fallback: [docs/USER_DEMO.md](docs/USER_DEMO.md).
+Store submission evidence in a new private folder outside Git, for example
+`~/Documents/Codex/linux-log-agent-evidence/final-YYYYMMDD-UNIQUE/`; do not use
+`/tmp` for the only copy. Preserve failed runs as well as successful runs.
 Offline regression (does not invoke Ollama or host collectors):
 
 ```bash
-.venv/bin/python -B scripts/test_offline.py
+.venv/bin/python -B scripts/test_offline.py --output "$HOME/Documents/Codex/linux-log-agent-evidence/offline-UNIQUE"
 ```
 
 Real private-demo evaluation is explicit, creates a NEW private evidence folder,

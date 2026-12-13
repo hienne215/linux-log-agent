@@ -1,5 +1,10 @@
 # User-owned Nginx recovery demo
 
+Primary command: `linux-log-agent`; legacy terminal: `linux-log-agent cli`.
+Run `./scripts/install-launcher` in the final checkout once to bind your user
+command to this source, preserving the old launcher. `./scripts/demo` is an alias.
+One checkout owns the two demo units; do not run competing versions.
+
 ## What this demonstrates
 
 Real user-systemd Nginx, real `nginx -t`, actual user journal and a bounded private
@@ -259,3 +264,37 @@ An approved fixture screenshot is not evidence of real human approval or recover
 
 Use the printed loopback URLs for screenshots. Ctrl+C closes all preview servers.
 The output directory must be new and is separate from production state.
+
+## Final manual acceptance (operator performs confirmation)
+
+Automated local-object approvals are not this gate. A reviewer/user must perform
+these steps in the actual browser; no script or AI supplies the correct code.
+
+1. Start `linux-log-agent`. In another terminal use `linux-log-agent break-config --fault missing_semicolon`, or edit a permitted ordinary directive manually.
+2. Ask why the demo failed. Inspect application-extracted file/line, actual
+   `nginx -t` and matching log evidence, and the separately labelled AI explanation.
+3. Open **Xem bản khôi phục**, inspect diff and countdown. A deliberately wrong
+   code must leave the restore button disabled. Do not share the real code with AI.
+4. Personally type/paste the exact displayed action ID and press **Duyệt & khôi phục**
+   once. Check config, user service and HTTP in the before/after table. Download
+   the fresh postcheck. `cleanup_pending` must be false; unknown must not be retried.
+5. Record the operator/reviewer observation outside Git. Save the downloaded
+   report with the source commit and date. Then `linux-log-agent reset` returns
+   the private instance to good state. A timestamp/hash alone does not authenticate
+   a human approval or independent reviewer. If the operator has not done this,
+   manual acceptance remains **PENDING HUMAN CONFIRMATION**, never automatic PASS.
+
+Expiry, changed-file, absent-good-copy and failed-candidate protections are covered
+by isolated automated tests. To demonstrate expiry live, let a proposal expire
+without confirming; create a new one afterward. Never reuse an old code.
+
+## Retaining evaluation evidence
+
+Use a NEW private directory under `~/Documents/Codex/linux-log-agent-evidence/`.
+Keep logs/JUnit, locked ground truth, actual run rows, source fingerprint, technical
+verdict and reviewed AI scores together. No historical result is replaced. A
+missing run, failed assertion or unfinished cleanup yields a failed technical gate;
+AI availability alone never means correct explanation. AI semantic review remains
+pending until actual answer text is checked against the locked case/evidence.
+These results measure explanation of application-supplied findings, not independent
+AI diagnosis, 12-tool Linux acceptance or a reliability guarantee.

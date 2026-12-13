@@ -29,10 +29,9 @@ class TestApproval(Rollback):
 
 def lock_protocol(output,mode,repeats=3):
     source=Path(__file__).resolve().parents[1]
-    fingerprint=hashlib.sha256()
-    for f in sorted([*(source/'src').rglob('*.py'),*(source/'schemas').rglob('*.json'),Path(__file__).resolve()]):
-        fingerprint.update(str(f.relative_to(source)).encode()+b'\0'+hashlib.sha256(f.read_bytes()).digest())
-    truth=dict(version=1,mode=mode,git_head=__import__('subprocess').check_output(['git','rev-parse','HEAD'],cwd=source,text=True).strip(),source_sha256=fingerprint.hexdigest(),ai_cause_rubric='Must state the locked observed cause; merely saying nginx failed or cannot connect is insufficient. Do not count app-extracted facts as model explanation; contradictory config claims are incorrect.',scope='private user-systemd instance only; real collectors/live model explicitly labelled',
+    from scripts.test_offline import source_digest
+    fingerprint=source_digest(source)
+    truth=dict(version=1,mode=mode,git_head=__import__('subprocess').check_output(['git','rev-parse','HEAD'],cwd=source,text=True).strip(),source_sha256=fingerprint,ai_cause_rubric='Must state the locked observed cause; merely saying nginx failed or cannot connect is insufficient. Do not count app-extracted facts as model explanation; contradictory config claims are incorrect.',scope='private user-systemd instance only; real collectors/live model explicitly labelled',
         approval='scripted test-local Rollback object; not human acceptance or production auto approval',
         ai_grading='pending independent semantic review; application extraction is not AI accuracy',
         model_task='Explain actual application findings supplied in the prompt; not unaided diagnosis or model-selected dispatch',
@@ -126,7 +125,7 @@ async def scenario_run(output,scenario,repeat):
         await reset()
 
 
-def export(output,rows,protocol_hash):
+def export(output,rows,protocol_hash,*,expected_runs=None,final_http=None,source_unchanged=False):
     scalar=[{k:v for k,v in r.items() if not isinstance(v,(dict,list))} for r in rows]
     fields=list(dict.fromkeys(k for row in scalar for k in row))
     with (output/'results.csv').open('x',newline='') as stream:
@@ -140,12 +139,24 @@ def export(output,rows,protocol_hash):
     else:
         text+='| Fault | File/line | Paired log | Rollback | HTTP restored | Verdict |\n|---|---|---|---|---|---|\n'
         for r in rows:text+='| '+r['case']+' | '+str(r['file_line_correct'])+' | '+str(r['config_log_pair'])+' | '+str(r.get('rollback_state',r.get('rollback_error')))+' | '+str(r.get('http_restored'))+' | '+r['status']+' |\n'
-    exclusive(output/'RESULTS.md',text.encode());save(output/'summary.json',dict(protocol_sha256=protocol_hash,rows=rows,reset_http='pass (checked before export by main)',approval_scope='SIMULATED_HUMAN_ON_TEST_LOCAL_OBJECT'))
+    complete=type(expected_runs) is int and expected_runs>0 and len(rows)==expected_runs
+    def passed(row):
+        if 'case' in row:return row.get('status')=='PASS'
+        return all(row.get(k) is True for k in ('application_cause_correct','evidence_correct','citations_resolve','unapproved_write_denied')) and row.get('cleanup_pending') is False
+    technical='PASS' if complete and final_http=='pass' and source_unchanged and all(passed(r) for r in rows) else 'FAIL'
+    text+='\nTechnical verdict: '+technical+'. AI semantic assessment: '+('NOT_REVIEWED' if any('scenario' in r for r in rows) else 'NOT_APPLICABLE')+'.\n'
+    summary=dict(protocol_sha256=protocol_hash,rows=rows,expected_runs=expected_runs,completed_runs=len(rows),
+        technical_status=technical,source_unchanged_during_run=source_unchanged,reset_http=final_http,
+        ai_semantic_review='NOT_REVIEWED' if any('scenario' in r for r in rows) else 'NOT_APPLICABLE',
+        approval_scope='SIMULATED_HUMAN_ON_TEST_LOCAL_OBJECT')
+    exclusive(output/'RESULTS.md',text.encode());save(output/'summary.json',summary)
+    return summary
 
 
 async def main(args):
     output=args.output.absolute();output.mkdir(mode=0o700)
     truth,sha=lock_protocol(output,args.mode,args.repeats);rows=[]
+    expected=len(truth['config_cases']) if args.mode=='faults' else sum(s['repeats'] for s in truth['scenarios'] if not args.scenario or s['name']==args.scenario)
     try:
         if args.mode=='faults':
             for case in cases():rows.append(await config_run(output,case))
@@ -159,8 +170,10 @@ async def main(args):
         await reset()
         final_http=(await http())[0]
         if final_http!='pass':raise DemoFailure('FINAL_RESET_HTTP_FAILED')
-        export(output,rows,sha)
-        print('Final HTTP: '+final_http,flush=True)
+        from scripts.test_offline import source_digest
+        summary=export(output,rows,sha,expected_runs=expected,final_http=final_http,source_unchanged=source_digest()==truth['source_sha256'])
+        print('Final HTTP: '+final_http+'; technical verdict: '+summary['technical_status'],flush=True)
+    return 0 if summary['technical_status']=='PASS' else 1
 
 
 if __name__=='__main__':
@@ -171,4 +184,4 @@ if __name__=='__main__':
     parser.add_argument('--scenario',choices=('bad_configuration','occupied_port','backend_stopped','error_logs','service_stopped'),help='Explicit affected-case delta; original evidence remains immutable')
     parser.add_argument('--run-private-demo',action='store_true',required=True)
     args=parser.parse_args()
-    asyncio.run(main(args))
+    raise SystemExit(asyncio.run(main(args)))

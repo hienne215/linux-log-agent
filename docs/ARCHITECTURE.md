@@ -1,5 +1,55 @@
 # Kiến trúc Linux Log AI Agent
 
+> **Current submission architecture — 2026-12-13.** The supported application is
+> the desktop web demo launched by `linux-log-agent` (port 8766), not the older
+> VM-first CLI deployment. The original design below is retained as history;
+> its planned module paths, VM requirements and baseline exclusions do not
+> describe the implemented laptop demo. See [USER_DEMO.md](USER_DEMO.md) for
+> executable instructions and current limits.
+
+## Implemented application and trust boundaries
+
+```text
+Human browser (loopback web, exact typed action code)
+     | question / direct read              | explicit proposal / confirmation
+     v                                     v
+Workspace + operation owner           Rollback controller (application only)
+     |                                     | hash + expiry + candidate nginx -t
+     v                                     | private bad backup, atomic restore
+Coordinator -> ToolBridge -> MCP Client     | one user-service restart, no retry
+                 | official SDK stdio      v
+         Canonical scaffold -> private collectors -> fresh postcheck -> report
+                 | user systemd / nginx -t / journal / fixed HTTP :8080
+                 v
+      Validated evidence ledger -> application extraction/advice
+                 | compact redacted findings, one optional request
+                 v
+           Async worker -> local Qwen 1.5B -> labelled explanation
+```
+
+The private target is `lla-nginx-demo.service` (`systemctl --user`, loopback 8080),
+with a separate fixed backend on 8081. No system Nginx restart or sudo is used.
+Four MCP reads and one separate local log read are application-selected; AI only
+paraphrases their labelled findings in the fast demo. System-tool chat retains
+its separate native tool-selection loop. Canonical contracts are unchanged.
+
+`src/agent/application.py` is the common launcher; `src/agent/user_demo/` owns
+private policy, binding, session, evidence projection, web and rollback. Existing
+`mcp_client/`, `integration_boundary/`, `coordinator.py`, `llm/` and
+`src/mcp_server/` remain reused. VM/helper code is retained separately and not
+re-accepted by this route. Eleven system read tools are available with their
+actual permission/coverage limits; the twelfth canonical restart remains the VM
+human-terminal flow. `rollback_config` is a separate local app action.
+
+Agent, browser operator and private files share one OS user. Typed-code and
+Host/Origin/token checks protect the intended workflow, not against malicious
+code running as that UID. There is no AI approval endpoint. Evidence-reference
+resolution is not semantic verification. Interrupted writes remain unknown;
+cleanup retains its owner and no write is replayed automatically.
+
+## Original VM-first design (historical baseline)
+
+
 Phiên bản thiết kế: 1.0 — 01/11/2026. Task: **SCRUM-11 / P00-02**. Tác giả: Hiền (Member B). Trạng thái: **đề xuất để Hiền, Thủy, Trang review**, chưa phải triển khai hoặc phê duyệt của nhóm.
 
 ## 1. Cơ sở và phạm vi

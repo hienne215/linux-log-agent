@@ -1,5 +1,16 @@
 # Security Design — Linux Log AI Agent
 
+> **Current laptop-demo scope (2026-12-13):** `linux-log-agent` runs a loopback
+> web UI and a private unprivileged user-systemd Nginx instance on port 8080.
+> Its application-owned rollback uses exact typed-ID confirmation, expiry,
+> bad/good hashes, tested checkpoints, backup-before-replace and fresh postchecks.
+> This is not the independently authenticated VM approval/helper architecture
+> described by the historical design below. AI and operator share a UID; a
+> malicious same-UID process is outside this demo's protection. No new privileges,
+> system Nginx restart or production security acceptance are claimed. See
+> [USER_DEMO.md](USER_DEMO.md#security--oral-exam-limitations).
+
+
 Phiên bản 1.0 — 01/11/2026. Phạm vi SCRUM-11 / P00-02. **Thiết kế để review, chưa triển khai hoặc chứng minh hardening bằng runtime.** Đọc cùng [ARCHITECTURE.md](ARCHITECTURE.md); không có cấu hình hoặc hướng dẫn chạy thao tác thay đổi hệ thống trong tài liệu này.
 
 ## 1. Tài sản, giả định và threat model
