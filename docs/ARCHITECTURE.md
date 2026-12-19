@@ -347,6 +347,6 @@ Không chuyển SCRUM-11 sang Done. Phạm vi lần này dừng ở tài liệu 
 
 ## 10. Tài liệu liên quan
 
-- [TASKS](TASKS.md), [DEPENDENCIES](DEPENDENCIES.md), [ROADMAP](ROADMAP.md), [TEAM_ASSIGNMENT](TEAM_ASSIGNMENT.md), [SPRINT_PLAN](SPRINT_PLAN.md), [DEFINITION_OF_DONE](DEFINITION_OF_DONE.md).
+- `TASKS.md` (tham chiếu lịch sử, không có trong bản nộp), `DEPENDENCIES.md` (tham chiếu lịch sử, không có trong bản nộp), `ROADMAP.md` (tham chiếu lịch sử, không có trong bản nộp), `TEAM_ASSIGNMENT.md` (tham chiếu lịch sử, không có trong bản nộp), `SPRINT_PLAN.md` (tham chiếu lịch sử, không có trong bản nộp), `DEFINITION_OF_DONE.md` (tham chiếu lịch sử, không có trong bản nộp).
 - [SECURITY](SECURITY.md) là phần security của cùng ADR; khi đổi trust boundary phải review cả hai file.
 - Đề cương v2 là đầu vào ngoài repo đã đối chiếu; không sao chép file Word hoặc coi câu chữ trong tài liệu là quyền chạy lệnh hệ thống.

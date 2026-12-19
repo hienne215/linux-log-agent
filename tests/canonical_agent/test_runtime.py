@@ -89,7 +89,10 @@ class RuntimeTests(unittest.TestCase):
         for init in (ROOT/'src/agent').rglob('__init__.py'):
             name = '.'.join(init.parent.relative_to(ROOT/'src').parts)
             self.assertIn(name, declared)
-        self.assertEqual(config['project']['scripts']['linux-log-agent'], 'agent.read_only:main')
+        self.assertEqual(config['project']['scripts']['linux-log-agent'], 'agent.application:main')
+        from agent.application import main as application
+        from agent.read_only import main as legacy_cli
+        self.assertTrue(callable(application));self.assertTrue(callable(legacy_cli))
         self.assertIn('src.mcp_server', declared)
         self.assertIn('schemas.tools', declared)
 

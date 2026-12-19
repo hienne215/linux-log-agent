@@ -157,11 +157,11 @@ Các mục tiêu security: số write ngoài allowlist thành công = 0; thao t�
 
 Toàn bộ fault injection S1–S5, OOM/SSH tùy chọn, restart và negative tests đặc quyền chạy trong VM có snapshot và resource limits. Không chạy đầy đĩa, OOM, thay SSH/firewall hay sửa service trên Ubuntu laptop. Host chỉ dùng soạn thảo, read-only/control VM; task SCRUM-11 hiện chỉ viết tài liệu, không cài đặt hoặc cấu hình Linux.
 
-Cần Trang xác nhận permissions/allowlist/UID/socket/key/epoch/ledger/D-Bus/sandbox; Thủy xác nhận schema/manifest/SDK/caps/facade và test matrix; Hiền review CLI separation, loop/evidence/report. Xác nhận review của cả ba **chưa có**. Theo [TASKS — P00-02](TASKS.md), vì vậy không đủ điều kiện kết luận SCRUM-11 Done. Hai walkthrough thiết kế đọc và restart denied được ghi tại ARCHITECTURE §9; chúng không thay thế integration/security tests sau này.
+Cần Trang xác nhận permissions/allowlist/UID/socket/key/epoch/ledger/D-Bus/sandbox; Thủy xác nhận schema/manifest/SDK/caps/facade và test matrix; Hiền review CLI separation, loop/evidence/report. Xác nhận review của cả ba **chưa có**. Theo `TASKS.md` (tham chiếu lịch sử, không có trong bản nộp), vì vậy không đủ điều kiện kết luận SCRUM-11 Done. Hai walkthrough thiết kế đọc và restart denied được ghi tại ARCHITECTURE §9; chúng không thay thế integration/security tests sau này.
 
 ## 10. Nguồn kỹ thuật và liên kết
 
 - [MCP specification: stdio transport](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports): cơ sở cho transport ADR, không khẳng định protocol/SDK version đã pin.
 - [systemd.exec](https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html): ngữ nghĩa NNP và execution sandbox; hỗ trợ directive thực tế phải đối chiếu Ubuntu VM.
 - [Linux unix(7)](https://man7.org/linux/man-pages/man7/unix.7.html): Unix socket peer credentials.
-- [ARCHITECTURE](ARCHITECTURE.md), [DEPENDENCIES](DEPENDENCIES.md), [DEFINITION_OF_DONE](DEFINITION_OF_DONE.md): thiết kế, thứ tự triển khai và gate review.
+- [ARCHITECTURE](ARCHITECTURE.md), `DEPENDENCIES.md` (tham chiếu lịch sử, không có trong bản nộp), `DEFINITION_OF_DONE.md` (tham chiếu lịch sử, không có trong bản nộp): thiết kế, thứ tự triển khai và gate review.
