@@ -298,3 +298,7 @@ AI availability alone never means correct explanation. AI semantic review remain
 pending until actual answer text is checked against the locked case/evidence.
 These results measure explanation of application-supplied findings, not independent
 AI diagnosis, 12-tool Linux acceptance or a reliability guarantee.
+
+A limited report retains the same optional AI prose shown in the web UI under a
+separate **unverified AI explanation** section. The underlying limited status and
+its uncertainty are preserved; displaying AI text never upgrades it to success.

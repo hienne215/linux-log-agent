@@ -46,6 +46,17 @@ class WebTests(unittest.TestCase):
         self.assertNotIn('<script>',text);self.assertIn('&lt;script&gt;',text)
         self.assertEqual(report.status,'limited');self.assertEqual(report.conclusion,'Data coverage limited')
 
+    def test_limited_report_retains_the_same_ai_text_as_the_web(self):
+        from agent.user_demo.__main__ import report_artifact
+        from agent.coordinator import Report
+        explanation='Nginx trả HTTP 502 vì backend không kết nối được.'
+        report=Report('limited',conclusion=explanation)
+        artifact=report_artifact(report,{},dict(model_requests=1,ai_text=explanation,selected=[]))
+        self.assertIn('## Diễn giải AI',artifact)
+        self.assertIn('HTTP 502 vì backend',artifact)
+        self.assertIn('Status: limited',artifact)
+        self.assertEqual(report.status,'limited')
+
     def test_warmup_failure_keeps_evidence_path_without_mock_fallback(self):
         self.owner.model_error='MODEL_DIGEST_MISMATCH'
         with patch.object(self.owner,'_work') as work:

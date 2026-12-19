@@ -120,7 +120,7 @@ def text_summary(report,results,audit):
 def report_artifact(report,results,audit):
     label='DIRECT CHECK + REAL LINUX MCP' if audit['model_requests']==0 else 'LIVE OLLAMA + REAL LINUX MCP'
     artifact='# USER DEMO — '+UNIT+' at 127.0.0.1:8080\n\n'+render_session_report(report,results,label)
-    if audit.get('ai_text') and audit['ai_text']!=report.conclusion:
+    if audit.get('ai_text') and (report.status!='concluded' or audit['ai_text']!=report.conclusion):
         # Preserve Coordinator's conservative limited outcome. Show the separate
         # validated model conclusion as untrusted text, not as verified repair.
         import html
