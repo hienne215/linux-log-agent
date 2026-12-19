@@ -56,6 +56,27 @@ class LaunchTests(unittest.TestCase):
             self.assertTrue((root/'bin/linux-log-agent').is_dir())
 
 
+class LauncherOwnershipTests(unittest.TestCase):
+    def test_new_module_launcher_can_stop_only_its_recorded_child(self):
+        import subprocess,sys
+        from agent.user_demo.runtime import stop_web
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder);(root/'agent').mkdir();(root/'agent/__init__.py').write_text('')
+            (root/'agent/application.py').write_text('import time; time.sleep(60)')
+            env=dict(os.environ,PYTHONPATH=str(root),PYTHONDONTWRITEBYTECODE='1')
+            child=subprocess.Popen([sys.executable,'-B','-m','agent.application'],env=env,cwd=root,
+                                   stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+            try:
+                proc=Path('/proc')/str(child.pid)
+                ticks=(proc/'stat').read_text().rsplit(')',1)[1].split()[19]
+                record=dict(pid=child.pid,start_ticks=ticks,boot_id=Path('/proc/sys/kernel/random/boot_id').read_text().strip())
+                with patch('agent.user_demo.runtime.private_read',return_value=json.dumps(record).encode()):stop_web()
+                self.assertLess(child.wait(timeout=3),0)
+            finally:
+                if child.poll() is None:child.terminate()
+                child.wait(timeout=3)
+
+
 class EvidenceGateTests(unittest.TestCase):
     def export(self,rows,expected=1):
         with tempfile.TemporaryDirectory() as folder:

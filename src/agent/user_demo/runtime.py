@@ -187,8 +187,10 @@ def stop_web():
     try:
         ticks=(proc/'stat').read_text().rsplit(')',1)[1].split()[19]
         argv=(proc/'cmdline').read_bytes().split(b'\0')
+        module_entry=any(argv[i]==b'-m' and argv[i+1]==b'agent.application' for i in range(len(argv)-1))
+        known_entry=module_entry or any(b'user_demo' in v or v.endswith(b'/scripts/demo') for v in argv)
         if (ticks!=record['start_ticks'] or record['boot_id']!=Path('/proc/sys/kernel/random/boot_id').read_text().strip()
-                or (proc.stat().st_uid!=os.geteuid()) or not any(b'user_demo' in v or v.endswith(b'/scripts/demo') for v in argv)):
+                or (proc.stat().st_uid!=os.geteuid()) or not known_entry):
             raise DemoFailure('WEB_OWNER_MISMATCH')
     except FileNotFoundError:return
     os.kill(pid,signal.SIGTERM)
