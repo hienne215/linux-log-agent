@@ -20,7 +20,7 @@ class Workspace:
     def __init__(self,*,persistent=False):
         self.persistent=persistent;self.store=None
         self.lock=threading.RLock();self.worker=None;self.rollback=Rollback(persistent=persistent);self.closing=False;self.model_error=None
-        self.state=dict(phase='idle',timeline=[],target=UNIT,cleanup_pending=False);self.report=None
+        self.state=dict(phase='idle',timeline=[],target=UNIT,cleanup_pending=False);self.report=None;self.changes=None
         if persistent:
             from .state_store import StateStore
             self.store=StateStore('demo');saved=self.store.load()
@@ -42,7 +42,10 @@ class Workspace:
     def persist(self):
         if self.store:self.store.save(dict(state=self.state,report=self.state.get('report')))
     def snapshot(self):
-        with self.lock:return dict(**deepcopy(self.state),action=self.rollback.snapshot())
+        with self.lock:
+            value=dict(**deepcopy(self.state),action=self.rollback.snapshot())
+            if self.changes:value['config_changes']=self.changes.snapshot(value.get('results'))
+            return value
     def start(self,kind,body):
         with self.lock:
             if self.closing or self.state.get('cleanup_pending') or self.worker is not None and self.worker.is_alive():raise WebError('BUSY',409)
@@ -99,6 +102,9 @@ class Workspace:
                 from agent.cli.report_store import save_report
                 from uuid import uuid4
                 artifact=report_artifact(report,results,audit)
+                if self.changes:
+                    from .config_watch import report_context
+                    artifact+=report_context(self.changes.snapshot(results))
                 path=save_report('web-'+uuid4().hex+'.md',artifact,parent_path=ROOT)
                 origins={x['tool']:x['origin'] for x in audit['selected']}
                 timeline=[dict(kind='question',text=body['question'])]
@@ -140,7 +146,10 @@ class Workspace:
                 except DemoFailure:self.state.update(error='STATE_SAVE_FAILED')
     def close(self):
         with self.lock:self.closing=True;worker=self.worker
-        if worker:worker.join()  # Bounded operations keep their owner; never detach.
+        try:
+            if worker:worker.join()  # Bounded operations keep their owner; never detach.
+        finally:
+            if self.changes:self.changes.close()
 
 
 class Handler(GuardedHandler):
@@ -229,6 +238,8 @@ def main(port=8766):
     try:owner.state['warmup']=warmup()
     except DemoFailure as e:
         owner.model_error=e.code;owner.state['warmup_error']=e.code
+    from .config_watch import ConfigWatch
+    owner.changes=ConfigWatch();owner.changes.start()
     print('Nạp model: '+str(owner.state.get('warmup',owner.state.get('warmup_error'))),flush=True)
     print('Nginx user demo — '+server.origin+' · chỉ '+UNIT+' · Ctrl+C để đóng',flush=True)
     import signal

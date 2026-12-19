@@ -62,6 +62,11 @@ remove the application evidence/advice. No model retry or mock fallback is used.
 evidence-only checks, or **Hỏi AI** for the optional explanation. The same page now includes **Công cụ hệ thống** (all 11 read-only tools),
 **Hồ sơ & so sánh**, and **Hành động VM** (the existing human-terminal restart flow).
 No second web port is needed. **Nâng cao** keeps metadata, hashes and scope limits.
+The demo also observes its private `conf/nginx.conf` with Linux inotify: the
+**Thay đổi cấu hình** card shows detection time and redacted before/after diffs.
+It links matching checked bytes to existing config/log evidence, not an inferred
+editor or a causal verdict. inotify does not identify who edited the file;
+system `/etc/nginx` and auditd configuration are outside this feature's scope.
 Existing backend authorization rules remain unchanged; opening a tab does not boot a VM.
 Details and evidence IDs stay collapsed until requested.
 The report download switches to the fresh postcheck after a restore. A pending

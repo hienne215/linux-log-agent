@@ -15,6 +15,7 @@ nav.tabs{flex-wrap:wrap}.check-grid{display:grid;grid-template-columns:repeat(3,
 <div class="diagnostic-grid"><div class="diagnosis-column">
 <section class="panel" id="advice" hidden><h2>Ứng dụng đề xuất</h2><p id="recommendation"></p><p id="suggestion" class="muted"></p><div id="extraction" hidden><p id="location"></p><p id="log-match" class="source-label"></p><details><summary>Xem kết quả nginx -t và dòng cấu hình</summary><p id="location-note" class="source-label"></p><pre id="diagnostic"></pre><p id="line-preview" class="log-text"></p></details></div><p id="live-note" class="source-label"></p><button id="propose" class="secondary" hidden>Xem bản khôi phục</button></section>
 <section class="panel" id="comparison-panel" hidden><h2>Trước / sau khôi phục</h2><div class="table-wrap"><table><thead><tr><th>Phép kiểm tra</th><th>Trước</th><th>Sau</th></tr></thead><tbody id="comparison"></tbody></table></div></section>
+<section class="panel" id="changes-panel" hidden><h2>Thay đổi cấu hình</h2><p id="changes-summary"></p><p id="changes-link" class="source-label"></p><details><summary>Xem lịch sử &amp; diff thay đổi</summary><p id="changes-scope" class="source-label"></p><div id="changes-history"></div></details></section>
 <section class="panel" id="ai" hidden><div class="row"><h2>Giải thích AI</h2><span class="need-review">Cần kiểm tra lại</span></div><p id="ai-text"></p><p id="ai-note" class="source-label"></p><details id="ai-citations"><summary>Tham chiếu AI đã dẫn</summary><p id="citation-ids"></p></details></section>
 </div>
 <section class="panel" id="evidence-panel" hidden><div class="row"><h2 class="plain-title">Dòng thời gian</h2><a id="download" href="/api/report" hidden>Tải báo cáo</a></div><p id="timeline-summary" class="muted">Các bước kiểm tra</p><div id="timeline"></div></section></div>
@@ -56,7 +57,25 @@ function summaryValues(s){const r=currentResults(s),cfg=r.check_config,svc=r.ser
 const http=(verify?.data?.checks||[]).find(c=>c.check_type==='http_health');const log=s.operation==='restore'&&s.action?.after?s.action.after.read_demo_error_log:s.audit?.local_log||(s.timeline||[]).find(x=>x.tool==='read_demo_error_log')?.result;const journal=r.query_journal;
 return {service:svc?facts(svc):'Chưa kiểm tra',config:cfg?facts(cfg):'Chưa kiểm tra',http:http?({pass:'Hoạt động',fail:'Không đạt',unknown:'Chưa đủ dữ liệu'}[http.result]||'Chưa xác định'):verify?.status==='error'?'Không đọc được':'Chưa kiểm tra',log:'Journal: '+logCount(journal)+' · Error log: '+logCount(log),httpNote:http?(http.result==='pass'?'HTTP '+((http.summary||'').match(/status=([0-9]{3})/)?.[1]||'2xx')+' · đúng instance demo':'Chưa có phản hồi HTTP hợp lệ từ instance demo'):'127.0.0.1:8080',logNote:[journal?.status==='error'?'Journal không đọc được':null,log?.status==='error'?'Error log không đọc được':null].filter(Boolean).join(' · ')||'Phần log đọc được, chưa đủ toàn bộ lịch sử'};}
 function setText(id,text,cls){$(id).textContent=text;if(cls!==undefined)$(id).className=cls}
-function render(s){state=s;const busy=locked(s),r=currentResults(s),v=summaryValues(s),a=s.action;
+function renderChanges(w){
+ $('changes-panel').hidden=!w;if(!w)return;
+ const events=w.events||[],latest=events[events.length-1];
+ const unavailable=w.status!=='watching';
+ setText('changes-summary',unavailable?'Theo dõi thay đổi chưa khả dụng; chưa đủ dữ liệu.':latest?'Phát hiện thay đổi lúc '+new Date(latest.observed_at).toLocaleString('vi-VN')+'. Người sửa: chưa xác định.':'Đang theo dõi cấu hình demo; chưa quan sát thay đổi trong lịch sử hiện có.');
+ const link=w.diagnosis_link;
+ setText('changes-link',link?'Nội dung sau thay đổi khớp bản nginx -t đã kiểm tra: '+link.file+' · dòng '+link.line+'. '+(link.log_matched?'Có log đối chiếu khớp.':'Chưa có log đối chiếu khớp.')+' Không suy ra danh tính hoặc nguyên nhân chỉ từ thời điểm.':'Chưa liên kết thay đổi với lỗi cấu hình đã kiểm chứng. Thay đổi file không đồng nghĩa dịch vụ bị lỗi.');
+ const coverage={STARTS_WITH_APPLICATION:'Chỉ quan sát khi ứng dụng đang chạy.',OFFLINE_GAP:'Có khoảng ứng dụng không theo dõi; không xác định thời điểm hay nội dung từng lần sửa trong khoảng đó.',READ_GAP:'Có lúc không đọc an toàn được file; lịch sử không đầy đủ.',EVENTS_LOST:'Hàng đợi inotify bị tràn; có thể mất sự kiện.'};
+ setText('changes-scope','Nguồn: ứng dụng quan sát inotify, không phải MCP/auditd. '+(coverage[w.coverage]||'Độ phủ chưa xác nhận.')+' Thời điểm là lúc phát hiện, không phải thời điểm sửa chính xác. Không xác định user/PID; cùng user có thể sửa lịch sử. Giữ tối đa 12 quan sát; không bảo đảm đếm mọi lần lưu.');
+ const wire=JSON.stringify({events,link});if($('changes-history').dataset.wire===wire)return;
+ $('changes-history').dataset.wire=wire;$('changes-history').replaceChildren();
+ for(const e of [...events].reverse()){
+  const d=el('details');d.append(el('summary',new Date(e.observed_at).toLocaleString('vi-VN')+' · '+({content_changed:'Nội dung thay đổi',changed_while_offline:'Khác bản trước khi ứng dụng đóng',read_unavailable:'Không đọc an toàn được file'}[e.kind]||'Chưa xác định')));
+  d.append(el('p','Người sửa: chưa xác định. Đây là quan sát của ứng dụng, không phải xác thực danh tính.','source-label'));
+  d.append(el('pre',e.diff||'Không có đủ hai bản đọc an toàn để tạo diff.'));if(e.diff_truncated)d.append(el('p','Diff bị giới hạn hoặc được ẩn vì không bảo đảm che dữ liệu nhạy cảm.','warn'));
+  const meta=el('details');meta.append(el('summary','Chi tiết liên kết'),el('pre',JSON.stringify({change_id:e.change_id,before_sha256:e.before_sha256,after_sha256:e.after_sha256,config_evidence_ids:link?.change_id===e.change_id?link.config_evidence_ids:[],log_evidence_ids:link?.change_id===e.change_id?link.log_evidence_ids:[]},null,2)));d.append(meta);$('changes-history').append(d);
+ }
+}
+function render(s){state=s;const busy=locked(s),r=currentResults(s),v=summaryValues(s),a=s.action;renderChanges(s.config_changes);
 $('diagnose').disabled=busy;$('direct').disabled=busy;$('question').disabled=busy;$('spinner').hidden=!(sending||s.phase==='running'||s.cleanup_pending||s.other_busy);
 if(!questionRestored&&!questionEdited){const q=(s.timeline||[]).find(t=>t.kind==='question');if(q){$('question').value=q.text;questionRestored=true;}}
 let status='Sẵn sàng kiểm tra.';

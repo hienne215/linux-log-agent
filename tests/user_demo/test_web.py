@@ -24,6 +24,18 @@ class WebTests(unittest.TestCase):
         self.assertEqual(self.request('/api/state')[0],403)
         self.assertEqual(self.request('/api/diagnose',{},dict(self.auth(),Origin='http://evil.invalid'))[0],403)
         self.assertEqual(self.request('/api/diagnose',{}, {'X-LLA-Token':self.server.token})[0],403)
+    def test_changes_are_read_only_app_context_and_owner_is_closed(self):
+        from unittest.mock import Mock
+        monitor=Mock();monitor.snapshot.return_value=dict(status='watching',actor=None,events=[],diagnosis_link=None)
+        self.owner.changes=monitor
+        code,body,_=self.request('/api/state',headers=self.auth())
+        self.assertEqual(code,200);value=json.loads(body)
+        self.assertIsNone(value['config_changes']['actor'])
+        self.assertEqual(value['config_changes']['events'],[])
+        self.assertEqual(self.request('/api/watch',{},self.auth())[0],404)
+        self.assertEqual(self.request('/api/restore',dict(action_id='a'*32,confirmation='wrong'),self.auth())[0],403)
+        self.owner.close();monitor.close.assert_called_once()
+        self.owner.changes=None
     def test_approval_not_available_to_diagnosis_or_unknown_routes(self):
         for path in ('/api/approve','/api/execute','/api/restart','/api/restore/../restore'):
             self.assertEqual(self.request(path,{},self.auth())[0],404)

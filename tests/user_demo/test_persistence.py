@@ -155,3 +155,18 @@ class PersistenceTests(unittest.TestCase):
             with self.subTest(secret_type=secret.split('=')[0]),self.assertRaises(DemoFailure):
                 store.save(dict(action=dict(self.action(),diff=diff+'\n+'+secret)))
         self.assertNotIn('persistence-diff-canary',store.path.read_text())
+
+    def test_checked_nginx_source_line_roundtrip_and_secret_fail_closed(self):
+        snippet='events { worker_connectionz 64; }'
+        x=dict(file='<demo>/conf/nginx.conf',line=4,context_status='HASH_MATCHED',line_preview=snippet)
+        store=StateStore('demo')
+        payload=dict(state=dict(phase='done',extraction=x,audit=dict(extraction=x)),report=None)
+        store.save(payload)
+        self.assertEqual(store.load()['state']['extraction']['line_preview'],snippet)
+        for secret in ('MYSQL_PWD=persistence-source-canary','https://user:persistence-source-canary@example.test/',
+                       'set $MYSQL_PWD persistence-source-canary;', '{"token":"persistence-source-canary"}'):
+            with self.subTest(kind=secret[:10]):
+                bad=dict(x,line_preview=secret)
+                with self.assertRaises(DemoFailure):
+                    store.save(dict(state=dict(extraction=bad,audit=dict(extraction=bad))))
+        self.assertNotIn('persistence-source-canary',store.path.read_text())

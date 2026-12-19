@@ -267,6 +267,49 @@ The output directory must be new and is separate from production state.
 
 ## Final manual acceptance (operator performs confirmation)
 
+### Configuration-change observations (Linux inotify, no sudo)
+
+The web process watches **only** the private demo `conf` directory and filters
+events for `nginx.conf`. It observes close-write and atomic replacement/rename,
+compares byte hashes, and retains at most 12 observations. Same-byte saves do not
+count as content changes. The card **Thay đổi cấu hình** shows detection time,
+redacted previous/observed diff and explicit coverage limitations. It makes no
+service call or configuration write and is not a new MCP tool. The watcher owns
+one non-inheritable fd and one joined thread, closed with the web process.
+
+Start the web **before** editing/breaking the demo config. After a change, press
+**Đọc trực tiếp** or **Hỏi AI**. A history item is linked to a config diagnostic
+only if its resulting hash matches the actual `nginx -t` evidence hash and its
+detection precedes completion of that check; original config/log evidence IDs
+are retained. A matching log is shown only if the existing extractor verified it.
+This is application correlation, not an extra AI deduction or a proof that the
+earlier edit caused the failure. AI remains an optional explanation of the
+existing diagnostic findings; change history is not promoted to an instruction.
+
+**No editor attribution:** inotify provides no user/PID. The UI always says the
+editor is unknown; neither file owner nor the Agent UID is used as the editor.
+`observed_at` is the application's detection time, not an exact write timestamp.
+History lives in the private, atomic, mode-0600 `run/config-changes.json`; only
+redacted diffs/hashes/metadata are persisted. Raw configuration is not logged.
+Hashes and this same-user file do not authenticate an author or reviewer. It is
+not auditd, not tamper-proof, and does not observe `/etc/nginx`.
+
+After a web restart there is an offline coverage gap. If the current hash differs
+from the last observed hash, the application reports that difference at startup
+without inventing the edit time or the missing diff. Queue overflow, removed
+watch, unsafe/symlink files, redaction failure, size limits and retention are
+reported as gaps/unavailability or a withheld/clipped diff. Fast edits can be
+coalesced; intermediate contents may never be observed. Do not present this as
+a complete count of writes or as a security audit. Watcher failure does not grant
+approval, disable diagnostic evidence, or certify that no configuration changed.
+
+The downloaded diagnosis report contains a timestamped snapshot of this app
+context, separately labelled from canonical MCP evidence; later history can
+change while that report remains historical. Approval/hash/expiry rules are
+unchanged. All old VM and system-tool paths remain separate.
+
+### Human rollback acceptance
+
 Automated local-object approvals are not this gate. A reviewer/user must perform
 these steps in the actual browser; no script or AI supplies the correct code.
 

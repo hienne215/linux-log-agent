@@ -247,5 +247,17 @@ await test('new server token requires explicit page reload and never renews appr
  h.context.fetch=async()=>({ok:false,json:async()=>({error:'TOKEN_REQUIRED'})});await vm.runInContext('poll()',h.context);
  assert.match(h.text('status'),/Tải lại trang/);assert.equal(h.nodes.restore.disabled,true);assert.equal(h.nodes.confirmation.value,'');assert.equal(h.requests.filter(r=>r.method==='POST').length,0);
 });
+await test('change monitor hides absent data and never invents editor identity',async()=>{
+ const h=harness(fixtures.normal);await h.ready();assert.equal(h.nodes['changes-panel'].hidden,true);
+ const next=structuredClone(fixtures.normal);next.config_changes={status:'watching',coverage:'STARTS_WITH_APPLICATION',events:[],diagnosis_link:null};h.render(next);
+ assert.equal(h.nodes['changes-panel'].hidden,false);assert.match(h.text('changes-summary'),/chưa quan sát/);assert.match(h.text('changes-scope'),/Không xác định user\/PID/);assert.equal(h.requests.filter(r=>r.method==='POST').length,0);
+});
+await test('change history uses text nodes, same-hash link and honest coverage',async()=>{
+ const next=structuredClone(fixtures.error);next.config_changes={status:'watching',coverage:'EVENTS_LOST',events:[{change_id:'chg-test',observed_at:'2026-12-19T12:00:00Z',kind:'content_changed',actor:null,diff:'-old\n+<script>not executable</script>',before_sha256:'a',after_sha256:'b',diff_truncated:false}],diagnosis_link:{change_id:'chg-test',file:'<demo>/conf/nginx.conf',line:2,log_matched:true,config_evidence_ids:['config-id'],log_evidence_ids:['log-id']}};
+ const h=harness(next);await h.ready();assert.match(h.text('changes-summary'),/Người sửa: chưa xác định/);assert.match(h.text('changes-link'),/dòng 2/);assert.match(h.text('changes-scope'),/bị tràn/);assert.match(h.text('changes-history'),/<script>not executable<\/script>/);assert.match(h.text('changes-history'),/config-id/);assert.equal(h.nodes.restore.disabled,true);
+});
+await test('unavailable monitor does not claim no changes or block diagnostics',async()=>{
+ const next=structuredClone(fixtures.normal);next.config_changes={status:'unavailable',coverage:'READ_GAP',events:[],diagnosis_link:null};const h=harness(next);await h.ready();assert.match(h.text('changes-summary'),/chưa khả dụng/);assert.equal(h.nodes.direct.disabled,false);assert.match(h.text('changes-scope'),/không đầy đủ/);
+});
 console.log(count+' frontend checks PASS; fake HTTP/DOM only, no real actions.');
 })().catch(error=>{console.error(error);process.exitCode=1;});

@@ -20,6 +20,25 @@ class StateStore:
 
     def _validate_privacy(self,value):
         inspected=deepcopy(value)
+        if self.name=='demo':
+            state=inspected.get('payload',{}).get('state',{})
+            # These two fields are checked Nginx source context, not embedded
+            # JSON. Keep format handling as narrow as the rollback diff below.
+            seen=set()
+            for context in (state.get('extraction'), (state.get('audit') or {}).get('extraction')):
+                if type(context) is not dict or 'line_preview' not in context:continue
+                if id(context) in seen:continue
+                seen.add(id(context))
+                from .rollback import safe_config
+                text=context['line_preview']
+                if (type(text) is not str or len(text.encode())>960 or '\n' in text or '\r' in text
+                        or context.get('context_status')!='HASH_MATCHED'
+                        or context.get('file')!='<demo>/conf/nginx.conf'
+                        or type(context.get('line')) is not int or not 1<=context['line']<=1000000
+                        or text.lstrip().startswith(('{','[')) or safe_config(text.encode())!=text):raise ValueError()
+                grammar=text.replace('{',' ').replace('}',' ')
+                if _clean(grammar)!=grammar:raise ValueError()
+                context['line_preview']='[validated redacted Nginx source line]'
         # A config diff is Nginx grammar, not a JSON fragment. Reuse the same
         # format-aware filter used to create it; never relax model redaction.
         action=inspected.get('payload',{}).get('action') if self.name=='rollback' else None
