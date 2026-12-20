@@ -30,8 +30,9 @@ class Element {
 }
 function harness(initial=fixtures.normal,options={}){
   const nodes=Object.fromEntries(ids.map(id=>[id,new Element('div',id)]));
+  for(const m of html.matchAll(/<([a-z]+)\b([^>]*\bid="([^"]+)"[^>]*)>/g)){const n=nodes[m[3]];n.tagName=m[1];n.hidden=/\bhidden\b/.test(m[2]);n.open=/\bopen\b/.test(m[2]);}
   for(const id of ['diagnose','direct','propose','restore','reject'])nodes[id].tagName='button';
-  nodes['system-target'].value='local';nodes['system-scope'].value='all';
+  nodes['system-target'].value='local';nodes['system-scope'].value='all';nodes['assistant-target'].value='demo';
   let server=structuredClone(initial),release;
   const requests=[],timers=new Map();let timerId=0;
   const context={console,Date,JSON,Math,Set,Object,Error,AbortController,
@@ -41,13 +42,16 @@ function harness(initial=fixtures.normal,options={}){
       const method=init.method||'GET';requests.push({url,method,body:init.body?JSON.parse(init.body):null});
       if(method==='POST'&&options.hold)await new Promise(resolve=>{release=resolve;});
       if(method==='POST'&&options.error)return {ok:false,json:async()=>({error:options.error})};
-      return {ok:true,json:async()=>method==='POST'?{accepted:true}:structuredClone(options.responses?.[url]??server)};
+      return {ok:true,json:async()=>method==='POST'?{accepted:true}:structuredClone(options.responses?.[url]??(url==='/api/conversation'?[]:server))};
     }};
   vm.createContext(context);vm.runInContext(script,context);
   return {nodes,requests,context,
     async ready(){await new Promise(setImmediate);},
     render(s){context.__fixture=structuredClone(s);server=structuredClone(s);vm.runInContext('render(__fixture)',context);},
     async click(id){return nodes[id].onclick();},
+    async openHistory(){if(nodes['history-drawer'].hidden)await nodes['toggle-history'].onclick();await new Promise(setImmediate);},
+    async closeHistory(){if(!nodes['history-drawer'].hidden)await nodes['toggle-history'].onclick();await new Promise(setImmediate);},
+    async selectContext(value){nodes['assistant-target'].value=value;await nodes['assistant-target'].onchange();await new Promise(setImmediate);},
     release(){assert.ok(release,'no pending request');release();},
     text(id){return nodes[id].textContent;},expireRequests(){for(const fn of [...timers.values()])fn();},pendingTimers(){return timers.size;}};
 }
@@ -81,9 +85,7 @@ await test('insufficient data is retained, never relabelled HTTP pass',async()=>
 await test('tool origins and separate local read remain explicit',async()=>{
   const h=harness();await h.ready();assert.match(h.text('timeline'),/AI chọn/);assert.match(h.text('timeline'),/Ứng dụng thêm/);assert.match(h.text('timeline'),/không phải MCP/);
 });
-await test('advanced tab does not issue a tool call or change question',async()=>{
-  const h=harness();await h.ready();const q=h.nodes.question.value;const n=h.requests.length;await h.click('tab-advanced');assert.equal(h.nodes['advanced-panel'].hidden,false);assert.equal(h.nodes['demo-panel'].hidden,true);await h.click('tab-demo');assert.equal(h.nodes.question.value,q);assert.equal(h.requests.length,n);
-});
+
 await test('reload: restore server result and question, never confirmation',async()=>{
   const h=harness(fixtures.diff);await h.ready();h.nodes.confirmation.value=fixtures.diff.action.action_id;
   const reload=harness(fixtures.diff);await reload.ready();assert.equal(reload.text('config-value'),'Có lỗi cú pháp');assert.equal(reload.nodes.question.value,'Kiểm tra Nginx demo.');assert.equal(reload.nodes.confirmation.value,'');assert.equal(reload.nodes.restore.disabled,true);assert.equal(reload.requests.filter(r=>r.method==='POST').length,0);
@@ -139,63 +141,71 @@ await test('fresh diagnosis cannot inherit an old successful rollback label/tabl
 const systemChecks=[['service','service_status'],['health','verify_fix'],['disk','disk_usage'],['ports','listening_ports'],['failed','list_failed_units'],['journal','query_journal'],['search','search_log'],['oom','memory_oom_events'],['auth','failed_logins'],['anomaly','detect_anomaly'],['config','check_config']].map(([scope,tool])=>({scope,tool,label:tool,question:'Read '+tool}));
 function hubResponses(state={phase:'idle',cleanup_pending:false}){return {'/api/system/catalog':{checks:systemChecks},'/api/system/state':state,'/api/system/history':[],'/api/system/incidents':[],'/api/vm/state':{phase:'idle',busy:false,terminal_open:false,cleanup_pending:false}};}
 await test('unified system tab exposes all eleven checks without dispatch or second port',async()=>{
- const h=harness(fixtures.normal,{responses:hubResponses()});await h.ready();await h.click('tab-system');await h.ready();assert.equal(h.nodes['system-panel'].hidden,false);assert.equal(h.nodes['system-cards'].children.length,11);assert.equal(h.requests.filter(r=>r.method==='POST').length,0);assert.doesNotMatch(html,/127\.0\.0\.1:8765|<iframe/);
+ const h=harness(fixtures.normal,{responses:hubResponses()});await h.ready();await h.selectContext('system');await h.ready();assert.equal(h.nodes['system-panel'].hidden,false);assert.equal(h.nodes['system-cards'].children.length,11);assert.equal(h.requests.filter(r=>r.method==='POST').length,0);assert.doesNotMatch(html,/127\.0\.0\.1:8765|<iframe/);
 });
 await test('all direct cards send their own read scope once, no model or arbitrary endpoint',async()=>{
- for(const [i,c] of systemChecks.entries()){const h=harness(fixtures.normal,{responses:hubResponses()});await h.ready();await h.click('tab-system');await h.ready();await h.nodes['system-cards'].children[i].onclick();const posts=h.requests.filter(r=>r.method==='POST');assert.equal(posts.length,1);assert.equal(posts[0].url,'/api/system/diagnose');assert.equal(posts[0].body.mode,'check');assert.equal(posts[0].body.scope,c.scope);assert.equal(posts[0].body.target,'local');assert.deepEqual(Object.keys(posts[0].body).sort(),['mode','question','scope','target']);}
+ for(const [i,c] of systemChecks.entries()){const h=harness(fixtures.normal,{responses:hubResponses()});await h.ready();await h.selectContext('system');await h.ready();await h.nodes['system-cards'].children[i].onclick();const posts=h.requests.filter(r=>r.method==='POST');assert.equal(posts.length,1);assert.equal(posts[0].url,'/api/system/diagnose');assert.equal(posts[0].body.mode,'check');assert.equal(posts[0].body.scope,c.scope);assert.equal(posts[0].body.target,'local');assert.deepEqual(Object.keys(posts[0].body).sort(),['mode','question','scope','target']);}
 });
 await test('system chat and cancellation use existing bounded workflow routes',async()=>{
- const running={id:'a'.repeat(32),phase:'running',cleanup_pending:true,target:'laptop này',mode:'chat'};const h=harness(fixtures.normal,{responses:hubResponses(running)});await h.ready();await h.click('tab-system');await h.ready();assert.equal(h.nodes['system-run'].disabled,true);assert.equal(h.nodes['system-stop'].disabled,false);await h.click('system-stop');assert.equal(h.requests.find(r=>r.method==='POST').url,'/api/system/cancel');
- const q=harness(fixtures.normal,{responses:hubResponses()});await q.ready();q.nodes['system-question'].value='Read disk';await q.click('system-run');assert.equal(q.requests.find(r=>r.method==='POST').body.mode,'chat');
+ const running={id:'a'.repeat(32),phase:'running',cleanup_pending:true,target:'laptop này',mode:'chat'};const h=harness(fixtures.normal,{responses:hubResponses(running)});await h.ready();await h.selectContext('system');await h.ready();assert.equal(h.nodes.diagnose.disabled,true);assert.equal(h.nodes['system-stop'].disabled,false);await h.click('system-stop');assert.equal(h.requests.find(r=>r.method==='POST').url,'/api/system/cancel');
+ const q=harness(fixtures.normal,{responses:hubResponses()});await q.ready();q.nodes['system-question'].value='Read disk';await q.selectContext('system');await q.click('diagnose');assert.equal(q.requests.find(r=>r.method==='POST').body.mode,'chat');
 });
 await test('double click system check does not dispatch twice',async()=>{
- const h=harness(fixtures.normal,{responses:hubResponses(),hold:true});await h.ready();await h.click('tab-system');await h.ready();const first=h.nodes['system-cards'].children[0].onclick();await h.nodes['system-cards'].children[0].onclick();assert.equal(h.requests.filter(r=>r.method==='POST').length,1);h.release();await first;
+ const h=harness(fixtures.normal,{responses:hubResponses(),hold:true});await h.ready();await h.selectContext('system');await h.ready();const first=h.nodes['system-cards'].children[0].onclick();await h.nodes['system-cards'].children[0].onclick();assert.equal(h.requests.filter(r=>r.method==='POST').length,1);h.release();await first;
 });
 await test('system partial/unknown keeps warning, evidence source and reference limits',async()=>{
- const h=harness(fixtures.normal,{responses:hubResponses({id:'a'.repeat(32),phase:'done',status:'limited',mode:'check',target:'laptop này',text:'PERMISSION_DENIED — insufficient data',evidence:[{id:'ev-visible',source:'fixture.system.source'}],citations:['ev-visible'],execution_state:'execution_unknown',cleanup_pending:false})});await h.ready();await h.click('tab-system');await h.ready();assert.equal(h.nodes['system-limitation'].hidden,false);assert.match(h.text('system-answer'),/PERMISSION_DENIED/);assert.match(h.text('system-evidence'),/fixture.system.source/);assert.match(h.text('system-meta'),/execution_unknown/);assert.match(h.text('system-origins'),/Ứng dụng thêm/);
+ const h=harness(fixtures.normal,{responses:hubResponses({id:'a'.repeat(32),phase:'done',status:'limited',mode:'check',target:'laptop này',text:'PERMISSION_DENIED — insufficient data',evidence:[{id:'ev-visible',source:'fixture.system.source'}],citations:['ev-visible'],execution_state:'execution_unknown',cleanup_pending:false})});await h.ready();await h.selectContext('system');await h.ready();assert.equal(h.nodes['system-limitation'].hidden,false);assert.match(h.text('system-answer'),/PERMISSION_DENIED/);assert.match(h.text('system-evidence'),/fixture.system.source/);assert.match(h.text('system-meta'),/execution_unknown/);assert.match(h.text('system-origins'),/Ứng dụng thêm/);
 });
 await test('another owner busy disables demo writes and starts',async()=>{
  const h=harness({...structuredClone(fixtures.diff),other_busy:true});await h.ready();h.nodes.confirmation.value=fixtures.diff.action.action_id;h.nodes.confirmation.oninput();assert.equal(h.nodes.restore.disabled,true);await h.click('direct');assert.equal(h.requests.filter(r=>r.method==='POST').length,0);
 });
-await test('opening VM tab only reads state; approval never implies execution',async()=>{
- const responses=hubResponses();responses['/api/vm/state']={phase:'observed',busy:false,terminal_open:false,cleanup_pending:false,approval:{state:'approved'},execution:{action_id:'a'.repeat(32),outcome:'execution_unknown',executed:null,cleanup_pending:true}};
- const h=harness(fixtures.normal,{responses});await h.ready();await h.click('tab-vm');await h.ready();assert.equal(h.requests.filter(r=>r.method==='POST').length,0);assert.match(h.text('vm-approval'),/chưa chứng minh thực thi/);assert.match(h.text('vm-execution'),/Chưa xác định/);h.nodes['vm-action-id'].value='a'.repeat(32);h.nodes['vm-action-id'].oninput();assert.equal(h.nodes['vm-verify'].disabled,true);
+await test('current web has no legacy VM controls or VM transport calls',async()=>{
+ assert.doesNotMatch(html,/id="(?:tab-vm|vm-panel|vm-open|vm-action-id|legacy-vm)"/);assert.doesNotMatch(script,/\/api\/vm\//);
+ const h=harness(fixtures.normal,{responses:hubResponses()});await h.ready();
+ await h.openHistory();await h.closeHistory();
+ assert.equal(h.requests.some(r=>r.url.startsWith('/api/vm/')),false);assert.equal(h.requests.filter(r=>r.method==='POST').length,0);
 });
-await test('VM action button opens trusted terminal; no HTTP approval or execute',async()=>{
- const h=harness(fixtures.normal,{responses:hubResponses()});await h.ready();await h.click('tab-vm');await h.ready();await h.click('vm-open');const posts=h.requests.filter(r=>r.method==='POST');assert.equal(posts.length,1);assert.equal(posts[0].url,'/api/vm/open');assert.deepEqual(posts[0].body,{});assert.doesNotMatch(script,/api\/vm\/(approve|execute|restart|grant)/);
+await test('system actions remain local even if hidden target field is changed',async()=>{
+ const h=harness(fixtures.normal,{responses:hubResponses()});await h.ready();await h.selectContext('system');await h.ready();
+ h.nodes['system-target'].value='vm';await h.nodes['system-cards'].children[0].onclick();
+ const post=h.requests.find(r=>r.method==='POST');assert.equal(post.url,'/api/system/diagnose');assert.equal(post.body.target,'local');
 });
-await test('records tab loads existing snapshots; saving requires explicit action',async()=>{
- const responses=hubResponses();responses['/api/system/history']=[{id:'a'.repeat(32),at:'2026-12-12T10:00:00Z',target:'laptop này',tools:['disk_usage']}];const h=harness(fixtures.normal,{responses});await h.ready();await h.click('tab-records');await h.ready();assert.equal(h.requests.filter(r=>r.method==='POST').length,0);assert.equal(h.nodes['record-save'].disabled,false);h.nodes['record-notes'].value='operator';await h.click('record-save');assert.equal(h.requests.find(r=>r.method==='POST').url,'/api/system/incidents');assert.equal(h.requests.find(r=>r.method==='POST').body.snapshot,'a'.repeat(32));
+await test('history drawer loads existing snapshots; saving requires explicit action',async()=>{
+ const responses=hubResponses();responses['/api/system/history']=[{id:'a'.repeat(32),at:'2026-12-12T10:00:00Z',target:'laptop này',tools:['disk_usage']}];const h=harness(fixtures.normal,{responses});await h.ready();await h.openHistory();await h.ready();assert.equal(h.requests.filter(r=>r.method==='POST').length,0);assert.equal(h.nodes['record-save'].disabled,false);h.nodes['record-notes'].value='operator';await h.click('record-save');assert.equal(h.requests.find(r=>r.method==='POST').url,'/api/system/incidents');assert.equal(h.requests.find(r=>r.method==='POST').body.snapshot,'a'.repeat(32));
 });
 
 await test('busy work is not mislabeled pending cleanup; AI explanation is separate',async()=>{
- const responses=hubResponses({id:'a'.repeat(32),phase:'running',mode:'chat',cleanup_pending:true});const h=harness(fixtures.normal,{responses});await h.ready();await h.click('tab-system');await h.ready();assert.equal(h.nodes['system-limitation'].hidden,true);
- const completed=hubResponses({id:'a'.repeat(32),phase:'done',status:'concluded',mode:'chat',conclusion:'Model explanation to verify',cleanup_pending:false});const q=harness(fixtures.normal,{responses:completed});await q.ready();await q.click('tab-system');await q.ready();assert.equal(q.nodes['system-ai'].hidden,false);assert.match(q.text('system-ai-text'),/Model explanation/);
- completed['/api/system/state'].mode='check';const direct=harness(fixtures.normal,{responses:completed});await direct.ready();await direct.click('tab-system');await direct.ready();assert.equal(direct.nodes['system-ai'].hidden,true);
+ const responses=hubResponses({id:'a'.repeat(32),phase:'running',mode:'chat',cleanup_pending:true});const h=harness(fixtures.normal,{responses});await h.ready();await h.selectContext('system');await h.ready();assert.equal(h.nodes['system-limitation'].hidden,true);
+ const completed=hubResponses({id:'a'.repeat(32),phase:'done',status:'concluded',mode:'chat',conclusion:'Model explanation to verify',cleanup_pending:false});const q=harness(fixtures.normal,{responses:completed});await q.ready();await q.selectContext('system');await q.ready();assert.equal(q.nodes['system-ai'].hidden,false);assert.match(q.text('system-ai-text'),/Model explanation/);
+ completed['/api/system/state'].mode='check';const direct=harness(fixtures.normal,{responses:completed});await direct.ready();await direct.selectContext('system');await direct.ready();assert.equal(direct.nodes['system-ai'].hidden,true);
 });
-await test('tab labels keep demo/laptop/VM scope separate without commands',async()=>{
- const h=harness(fixtures.normal,{responses:hubResponses()});await h.ready();await h.click('tab-system');await h.ready();assert.match(h.text('target-badge'),/Laptop/);assert.match(h.text('footer-scope'),/hai instance khác nhau/);h.nodes['system-target'].value='vm';h.nodes['system-target'].onchange();assert.match(h.text('target-badge'),/VM/);await h.click('tab-demo');assert.match(h.text('target-badge'),/8080/);assert.equal(h.requests.filter(r=>r.method==='POST').length,0);
+await test('demo and laptop scope stay distinct without legacy VM selection',async()=>{
+ const h=harness(fixtures.normal,{responses:hubResponses()});await h.ready();await h.selectContext('system');await h.ready();
+ assert.match(h.text('target-badge'),/Laptop/);assert.match(h.text('footer-scope'),/hai instance khác nhau/);
+ assert.doesNotMatch(html,/<option value="vm"/);await h.selectContext('demo');assert.match(h.text('target-badge'),/8080/);assert.equal(h.requests.filter(r=>r.method==='POST').length,0);
 });
 
-await test('system reload restores the actual question/scope/target without dispatch',async()=>{
- const responses=hubResponses({id:'a'.repeat(32),phase:'done',status:'limited',mode:'chat',question:'Read disk on VM',scope:'disk',target_id:'vm',target:'VM',cleanup_pending:false});const h=harness(fixtures.normal,{responses});await h.ready();await h.click('tab-system');await h.ready();assert.equal(h.nodes['system-question'].value,'Read disk on VM');assert.equal(h.nodes['system-scope'].value,'disk');assert.equal(h.nodes['system-target'].value,'vm');assert.match(h.text('target-badge'),/VM/);assert.equal(h.requests.filter(r=>r.method==='POST').length,0);
+await test('system reload restores local question and scope without dispatch',async()=>{
+ const responses=hubResponses({id:'a'.repeat(32),phase:'done',status:'limited',mode:'chat',question:'Read disk on laptop',scope:'disk',target_id:'local',target:'Laptop',cleanup_pending:false});
+ const h=harness(fixtures.normal,{responses});await h.ready();await h.selectContext('system');await h.ready();
+ assert.equal(h.nodes['system-question'].value,'Read disk on laptop');assert.equal(h.nodes['system-scope'].value,'disk');assert.equal(h.nodes['system-target'].value,'local');assert.match(h.text('target-badge'),/Laptop/);assert.equal(h.requests.filter(r=>r.method==='POST').length,0);
 });
 await test('system evidence expands actual text safely, without interpreting HTML',async()=>{
  const state={phase:'done',id:'a'.repeat(32),status:'limited',mode:'check',cleanup_pending:false,evidence:[{id:'observed',source:'actual-collector',text:'<script>untrusted text</script>',preview_truncated:true}]};
- const h=harness(fixtures.normal,{responses:hubResponses(state)});await h.ready();await h.click('tab-system');await h.ready();const row=h.nodes['system-evidence'].children[0];assert.equal(row.tagName,'details');assert.equal(row.open,false);assert.match(row.textContent,/actual-collector/);assert.match(row.textContent,/<script>untrusted text<\/script>/);assert.match(row.textContent,/rút gọn/);assert.doesNotMatch(script,/innerHTML\s*=/);
+ const h=harness(fixtures.normal,{responses:hubResponses(state)});await h.ready();await h.selectContext('system');await h.ready();const row=h.nodes['system-evidence'].children[0];assert.equal(row.tagName,'details');assert.equal(row.open,false);assert.match(row.textContent,/actual-collector/);assert.match(row.textContent,/<script>untrusted text<\/script>/);assert.match(row.textContent,/rút gọn/);assert.doesNotMatch(script,/innerHTML\s*=/);
 });
 await test('system cancellation, unknown and insufficient evidence have distinct status',async()=>{
  for(const [phase,status,outcome,expected] of [['cancelled','cancelled','execution_unknown',/Đã hủy/],['done','limited','execution_unknown',/Chưa xác định kết quả/],['done','budget_exhausted','unknown',/Chưa xác định kết quả/],['done','budget_exhausted','response_received',/hết thời gian/],['done','data_policy','not_dispatched',/không hợp lệ/],['done','tool_error','response_received',/chưa kiểm tra được/],['done','insufficient_evidence','response_received',/Chưa đủ bằng chứng/]]){
-  const h=harness(fixtures.normal,{responses:hubResponses({phase,status,execution_state:outcome,id:'a'.repeat(32),cleanup_pending:false})});await h.ready();await h.click('tab-system');await h.ready();assert.match(h.text('system-status'),expected);
+  const h=harness(fixtures.normal,{responses:hubResponses({phase,status,execution_state:outcome,id:'a'.repeat(32),cleanup_pending:false})});await h.ready();await h.selectContext('system');await h.ready();assert.match(h.text('system-status'),expected);
  }
 });
 await test('rejected system request stays visible across polling and never retries',async()=>{
- const h=harness(fixtures.normal,{responses:hubResponses(),error:'READ_ONLY_ONLY'});await h.ready();await h.click('tab-system');await h.ready();h.nodes['system-question'].value='restart nginx';await h.click('system-run');assert.match(h.text('system-status'),/Yêu cầu ghi bị từ chối/);
+ const h=harness(fixtures.normal,{responses:hubResponses(),error:'READ_ONLY_ONLY'});await h.ready();await h.selectContext('system');await h.ready();h.nodes['system-question'].value='restart nginx';await h.click('diagnose');assert.match(h.text('system-status'),/Yêu cầu ghi bị từ chối/);
  vm.runInContext('renderSystem({phase:"idle",cleanup_pending:false})',h.context);assert.match(h.text('system-status'),/Yêu cầu ghi bị từ chối/);assert.equal(h.requests.filter(r=>r.method==='POST').length,1);
 });
 await test('system polling preserves an expanded unchanged evidence and clears old data for a new run',async()=>{
  const state={phase:'done',id:'a'.repeat(32),status:'concluded',cleanup_pending:false,evidence:[{id:'actual',source:'collector',text:'actual contents'}]};
- const h=harness(fixtures.normal,{responses:hubResponses(state)});await h.ready();await h.click('tab-system');await h.ready();const row=h.nodes['system-evidence'].children[0];row.open=true;h.context.__same=state;vm.runInContext('renderSystem(__same)',h.context);assert.equal(h.nodes['system-evidence'].children[0],row);assert.equal(row.open,true);
+ const h=harness(fixtures.normal,{responses:hubResponses(state)});await h.ready();await h.selectContext('system');await h.ready();const row=h.nodes['system-evidence'].children[0];row.open=true;h.context.__same=state;vm.runInContext('renderSystem(__same)',h.context);assert.equal(h.nodes['system-evidence'].children[0],row);assert.equal(row.open,true);
  vm.runInContext('renderSystem({phase:"running",id:"new",evidence:[]})',h.context);assert.doesNotMatch(h.text('system-evidence'),/actual contents/);
 });
 await test('AI deadline is clearly an explanation failure, not a failed restore',async()=>{
@@ -235,12 +245,12 @@ await test('unconfirmed restore is never replayed after connection recovers',asy
  await h.click('restore');await h.ready();assert.equal(h.requests.filter(r=>r.method==='POST').length,1);assert.equal(h.nodes.restore.disabled,true);assert.match(h.text('status'),/có thể đã được nhận/);
  h.context.fetch=fetch;await vm.runInContext('poll()',h.context);assert.equal(h.nodes.confirmation.value,'');assert.equal(h.nodes.restore.disabled,true);assert.equal(h.requests.filter(r=>r.method==='POST').length,1);
 });
-await test('connection loss also locks system, records and VM operations',async()=>{
+await test('connection loss also locks system and records operations',async()=>{
  const responses=hubResponses();responses['/api/system/history']=[{id:'a'.repeat(32),at:'2026-12-12T10:00:00Z',target:'laptop',tools:['disk_usage']}];
- const h=harness(fixtures.normal,{responses});await h.ready();await h.click('tab-system');await h.ready();await h.click('tab-records');await h.ready();assert.equal(h.nodes['record-save'].disabled,false);
+ const h=harness(fixtures.normal,{responses});await h.ready();await h.selectContext('system');await h.ready();await h.openHistory();await h.ready();assert.equal(h.nodes['record-save'].disabled,false);
  h.context.fetch=async()=>{throw Error('offline')};await vm.runInContext('poll()',h.context);
- for(const id of ['system-run','system-stop','record-save','record-compare','vm-open','vm-refresh','vm-verify'])assert.equal(h.nodes[id].disabled,true,id);
- await h.click('record-save');await h.click('vm-open');await h.click('system-run');assert.equal(h.requests.filter(r=>r.method==='POST').length,0);
+ for(const id of ['diagnose','system-stop','record-save','record-compare'])assert.equal(h.nodes[id].disabled,true,id);
+ await h.click('record-save');await h.click('diagnose');assert.equal(h.requests.filter(r=>r.method==='POST').length,0);
 });
 await test('new server token requires explicit page reload and never renews approval',async()=>{
  const h=harness(fixtures.diff);await h.ready();h.nodes.confirmation.value=fixtures.diff.action.action_id;
@@ -258,6 +268,104 @@ await test('change history uses text nodes, same-hash link and honest coverage',
 });
 await test('unavailable monitor does not claim no changes or block diagnostics',async()=>{
  const next=structuredClone(fixtures.normal);next.config_changes={status:'unavailable',coverage:'READ_GAP',events:[],diagnosis_link:null};const h=harness(next);await h.ready();assert.match(h.text('changes-summary'),/chưa khả dụng/);assert.equal(h.nodes.direct.disabled,false);assert.match(h.text('changes-scope'),/không đầy đủ/);
+});
+await test('single conversation has bottom composer and accessible history drawer, no tabs',async()=>{
+ const h=harness(fixtures.normal,{responses:hubResponses()});await h.ready();
+ assert.equal(h.nodes['history-drawer'].hidden,true);await h.openHistory();assert.equal(h.nodes['toggle-history'].attributes['aria-expanded'],'true');
+ await h.closeHistory();assert.equal(h.nodes['toggle-history'].attributes['aria-expanded'],'false');
+ for(const id of ['tab-demo','tab-records','tab-advanced','tab-system','tab-vm'])assert.equal(h.nodes[id],undefined);
+ assert.ok(html.indexOf('id="past-cards"')<html.indexOf('id="question"'));assert.equal(h.requests.filter(r=>r.method==='POST').length,0);
+});
+await test('historical VM result keeps provenance without restoring a VM target or replaying it',async()=>{
+ const responses=hubResponses({id:'a'.repeat(32),phase:'done',status:'limited',mode:'chat',question:'Old VM check',scope:'disk',target_id:'vm',target:'VM previous observation',cleanup_pending:false});
+ const h=harness(fixtures.normal,{responses});await h.ready();await h.selectContext('system');await h.ready();
+ assert.match(h.text('system-result-target'),/VM previous observation/);assert.match(h.text('system-status'),/Dữ liệu VM cũ/);assert.equal(h.nodes['system-target'].value,'local');assert.notEqual(h.nodes['system-question'].value,'Old VM check');assert.equal(h.requests.filter(r=>r.method==='POST').length,0);
+});
+await test('recovery layout follows the real action without reusing a successful result',async()=>{
+ const h=harness(fixtures.normal);await h.ready();assert.equal(h.nodes['demo-workspace'].className,'diagnostic-grid');
+ h.render(fixtures.diff);assert.match(h.nodes['demo-workspace'].className,/has-recovery/);assert.equal(h.nodes['diff-details'].open,true);
+ h.render(fixtures.approved);assert.equal(h.nodes['diff-details'].open,false);assert.equal(h.nodes.approval.hidden,true);assert.equal(h.nodes['comparison-panel'].hidden,false);
+ h.nodes['diff-details'].open=true;h.render(fixtures.approved);assert.equal(h.nodes['diff-details'].open,true);
+ h.render(fixtures.normal);assert.equal(h.nodes['demo-workspace'].className,'diagnostic-grid');assert.equal(h.nodes.recovery.hidden,true);
+});
+await test('compact evidence/AI/history disclosures remain open across result polling',async()=>{
+ const h=harness(fixtures.error);await h.ready();
+ for(const id of ['evidence-panel','ai','changes-panel'])h.nodes[id].open=true;
+ h.render(fixtures.error);for(const id of ['evidence-panel','ai','changes-panel'])assert.equal(h.nodes[id].open,true);
+ assert.equal(h.nodes.timeline.children.length,fixtures.error.timeline.filter(t=>t.kind==='tool').length);
+ assert.match(h.text('location'),/dòng 4/);assert.match(h.text('timeline'),/unknown directive/);
+ const next=structuredClone(fixtures.insufficient);next.config_changes={status:'unavailable',coverage:'READ_GAP',events:[]};h.render(next);
+ assert.match(h.text('changes-count'),/chưa khả dụng/);assert.equal(h.nodes.coverage.hidden,false);assert.equal(h.nodes.restore.disabled,true);
+});
+await test('navigation preserves question and never sends a tool or approval request',async()=>{
+ const h=harness(fixtures.error,{responses:hubResponses()});await h.ready();const q=h.nodes.question.value;
+ await h.openHistory();await h.closeHistory();
+ assert.equal(h.nodes['demo-panel'].hidden,false);assert.equal(h.nodes.question.value,q);assert.equal(h.requests.filter(r=>r.method==='POST').length,0);assert.match(h.text('location'),/dòng 4/);
+});
+await test('single assistant retains separate question drafts and actual target labels',async()=>{
+ const h=harness(fixtures.normal,{responses:hubResponses()});await h.ready();h.nodes.question.value='My demo question';h.nodes.question.oninput();
+ await h.selectContext('system');h.nodes.question.value='My disk question';h.nodes.question.oninput();assert.match(h.text('target-badge'),/Laptop/);
+ await h.selectContext('demo');assert.equal(h.nodes.question.value,'My demo question');assert.match(h.text('target-badge'),/8080/);
+ await h.selectContext('system');assert.equal(h.nodes.question.value,'My disk question');await h.openHistory();await h.closeHistory();assert.equal(h.nodes.question.value,'My disk question');assert.equal(h.nodes['system-panel'].hidden,false);assert.equal(h.requests.filter(r=>r.method==='POST').length,0);
+});
+await test('shared ask button sends the visible system question to the read-only local owner',async()=>{
+ const h=harness(fixtures.normal,{responses:hubResponses()});await h.ready();await h.selectContext('system');h.nodes.question.value='Actual shared question about RAM';h.nodes.question.oninput();
+ await h.click('diagnose');const posts=h.requests.filter(r=>r.method==='POST');assert.equal(posts.length,1);assert.equal(posts[0].url,'/api/system/diagnose');assert.equal(posts[0].body.question,'Actual shared question about RAM');assert.equal(posts[0].body.target,'local');assert.equal(posts[0].body.mode,'chat');
+});
+await test('system direct button opens eleven existing checks without dispatch or inference',async()=>{
+ const h=harness(fixtures.normal,{responses:hubResponses()});await h.ready();await h.selectContext('system');
+ await h.click('direct');assert.equal(h.nodes['system-picker'].open,true);assert.equal(h.nodes['system-cards'].children.length,11);assert.equal(h.requests.filter(r=>r.method==='POST').length,0);
+});
+await test('shared controls and target picker stay locked during a real owner pending state',async()=>{
+ const h=harness(fixtures.normal,{responses:hubResponses({id:'a'.repeat(32),phase:'running',cleanup_pending:true,mode:'chat'})});await h.ready();await h.selectContext('system');
+ for(const id of ['question','diagnose','direct','assistant-target'])assert.equal(h.nodes[id].disabled,true,id);
+ assert.equal(h.nodes['system-stop'].hidden,false);assert.equal(h.nodes['system-stop'].disabled,false);
+ await h.click('diagnose');await h.click('direct');assert.equal(h.requests.filter(r=>r.method==='POST').length,0);
+});
+function observation(id,at,context='demo'){return {id:id.repeat(32),at,context,object_label:context==='demo'?'Nginx thử nghiệm :8080':'Laptop · service',question:'Câu hỏi đã lưu',summary:'Kết quả đã lưu',tools:['service_status'],facts:{service_status:{values:{active_state:'active',sub_state:'running'},status:'ok',truncated:false,evidence:[{evidence_id:'ev-'+id,source:'fixture-only',observed_at:at}]}}};}
+await test('history is a bounded read of prior cards, not a collector or approval',async()=>{
+ const responses=hubResponses();responses['/api/conversation']=[observation('b','2026-12-20T10:02:00Z'),observation('a','2026-12-20T10:01:00Z')];
+ const h=harness(fixtures.normal,{responses});await h.ready();assert.equal(h.nodes['past-cards'].children.length,2);
+ assert.match(h.text('past-cards'),/fixture-only/);assert.match(h.text('past-cards'),/Câu hỏi đã lưu/);assert.equal(h.requests.filter(r=>r.method==='POST').length,0);
+ const historical=h.nodes['past-cards'].children[0];historical.open=true;await h.openHistory();assert.equal(h.nodes['history-list'].children.length,2);assert.equal(h.nodes['past-cards'].children[0],historical);
+ assert.equal(historical.children.some(x=>x.id==='confirmation'),false);
+});
+await test('chat comparison uses the current object and never starts a new diagnosis',async()=>{
+ for(const target of ['demo','system']){const h=harness(fixtures.normal,{responses:hubResponses()});await h.ready();if(target==='system')await h.selectContext('system');
+ h.nodes.question.value='So sánh với lần trước';h.nodes.question.oninput();await h.click('diagnose');
+ const posts=h.requests.filter(r=>r.method==='POST');assert.equal(posts.length,1);assert.equal(posts[0].url,'/api/compare');assert.deepEqual(posts[0].body,{target,question:'So sánh với lần trước',explain:true});}
+});
+await test('comparison is direct without AI when requested; frequency question remains diagnosis',async()=>{
+ const h=harness(fixtures.normal,{responses:hubResponses()});await h.ready();h.nodes.question.value='so sánh với lần trước';h.nodes.question.oninput();await h.click('direct');assert.equal(h.requests.find(r=>r.method==='POST').body.explain,false);
+ const q=harness(fixtures.normal,{responses:hubResponses()});await q.ready();q.nodes.question.value='So sánh tần suất lỗi giữa hai cửa sổ 15 phút';await q.click('diagnose');assert.equal(q.requests.find(r=>r.method==='POST').url,'/api/diagnose');
+});
+await test('card comparison pins the clicked observation, not a different latest target',async()=>{
+ const responses=hubResponses();responses['/api/conversation']=[observation('a','2026-12-20T10:01:00Z','system')];const h=harness(fixtures.normal,{responses});await h.ready();
+ const row=h.nodes['past-cards'].children[0].children.find(x=>x.className==='row');await row.children[0].onclick();
+ const post=h.requests.find(r=>r.method==='POST');assert.equal(post.url,'/api/compare');assert.equal(post.body.target,'system');assert.equal(post.body.after,'a'.repeat(32));
+});
+await test('comparison double click submits once; typing Enter submits, Shift Enter does not',async()=>{
+ const h=harness(fixtures.normal,{responses:hubResponses(),hold:true});await h.ready();const first=h.click('compare-latest');await h.click('compare-latest');assert.equal(h.requests.filter(r=>r.method==='POST').length,1);h.release();await first;
+ const q=harness(fixtures.normal,{responses:hubResponses()});await q.ready();q.nodes.question.value='so sánh với lần trước';q.nodes.question.onkeydown({key:'Enter',shiftKey:true,preventDefault(){throw Error('should keep newline')}});assert.equal(q.requests.filter(r=>r.method==='POST').length,0);
+ q.nodes.question.onkeydown({key:'Enter',shiftKey:false,preventDefault(){}});await q.ready();assert.equal(q.requests.find(r=>r.method==='POST').url,'/api/compare');
+});
+await test('reload history never restores approval or replays comparison',async()=>{
+ const responses=hubResponses();responses['/api/conversation']=[observation('a','2026-12-20T10:01:00Z')];
+ const h=harness(fixtures.diff,{responses});await h.ready();h.nodes.confirmation.value=fixtures.diff.action.action_id;
+ const reload=harness(fixtures.diff,{responses});await reload.ready();assert.equal(reload.nodes.confirmation.value,'');assert.equal(reload.nodes.restore.disabled,true);assert.equal(reload.nodes['past-cards'].children.length,1);assert.equal(reload.requests.filter(r=>r.method==='POST').length,0);
+});
+await test('a retained comparison never claims AI is running for an unrelated proposal or error',async()=>{
+ const comparison={object_label:'Nginx demo :8080',before_at:'2026-12-20T10:01:00Z',after_at:'2026-12-20T10:02:00Z',rows:[],ai_available:false,ai_error:'INVALID_CONCLUSION',citations:[]};
+ const h=harness({...structuredClone(fixtures.normal),operation:'propose',phase:'running',comparison});await h.ready();assert.doesNotMatch(h.text('history-comparison-status'),/đang chờ AI|Đang chọn/);
+ h.render({...structuredClone(fixtures.normal),operation:'propose',phase:'error',error:'ALREADY_GOOD',comparison});assert.match(h.text('history-comparison-status'),/Ứng dụng đã so sánh/);assert.doesNotMatch(h.text('history-comparison-status'),/không cần khôi phục/);
+ h.render({...structuredClone(fixtures.normal),operation:'compare',phase:'running',comparison});assert.match(h.text('history-comparison-status'),/đang chờ AI/);
+});
+await test('AI summary scope is explicit while the complete application table remains',async()=>{
+ const sample={values:{active_state:'active',sub_state:'running'},status:'ok',truncated:false,evidence:[]};
+ const value={object_label:'Nginx demo :8080',before_at:'2026-12-20T10:01:00Z',after_at:'2026-12-20T10:02:00Z',projection_tools:['check_config'],projection_omitted_tools:['service_status'],ai_available:true,ai_text:'Cấu hình thay đổi.',citations:['a','b'],rows:[{tool:'check_config',before:{...sample,values:{valid:true}},after:{...sample,values:{valid:false}},changed:true,limited:false},{tool:'service_status',before:sample,after:{...sample,values:{active_state:'failed',sub_state:'failed'}},changed:true,limited:false}]};
+ const h=harness({...structuredClone(fixtures.normal),operation:'compare',comparison:value});await h.ready();
+ assert.match(h.text('comparison-ai-text'),/AI tóm tắt: Cú pháp cấu hình/);assert.match(h.text('comparison-ai-text'),/Bảng phía trên vẫn đầy đủ/);
+ assert.match(h.text('history-comparison-table'),/Trạng thái dịch vụ/);assert.match(h.text('history-comparison-table'),/failed/);assert.equal(h.requests.filter(r=>r.method==='POST').length,0);
 });
 console.log(count+' frontend checks PASS; fake HTTP/DOM only, no real actions.');
 })().catch(error=>{console.error(error);process.exitCode=1;});

@@ -10,14 +10,12 @@ One checkout owns the two demo units; do not run competing versions.
 Real user-systemd Nginx, real `nginx -t`, actual user journal and a bounded private
 Nginx error-log tail, marked loopback HTTP and official MCP SDK 2.3.0 stdio.
 Four canonical **read-only** MCP calls run once each under application policy.
-The desktop page contains a status bar, a question with **Hỏi AI** and
-**Đọc trực tiếp · không AI**, application advice, a labelled timeline, optional
+The desktop page is one conversation: the question field stays at the bottom, each completed check has a result card, and **Lịch sử** opens a sidebar. Choose the explicit demo/laptop target; one shared question field routes to the existing owner without expanding permissions. It contains a status bar, a question with **Hỏi AI** and
+**Đọc trực tiếp** (no AI), application advice, a labelled timeline, optional
 AI explanation, rollback and a before/after table. File/line and suggested handling are labelled as application output; AI
 explanation is separate. The timeline labels **AI chọn** / **Ứng dụng thêm** from the actual origin;
 this fast demo normally uses application-owned reads. Each timeline row represents one actual call and is collapsed initially; evidence IDs, source details and raw logs
-are inside it. Journal and private error-log counts are reported separately; an unreadable source is never shown as zero. Metadata/hashes are under **Nâng cao**. The existing system diagnostic, incident
-and VM action owners are hosted on the same guarded loopback server; the
-existing VM confirmation flow is unchanged. Demo/system snapshots and reports
+are inside it. Journal and private error-log counts are reported separately; an unreadable source is never shown as zero. Evidence metadata and scope limits are collapsed beside the result; there is no Advanced tab. The current web presents local system diagnostics and incident records on the same guarded loopback server. Legacy VM controls are not exposed by this page; the retained implementation is unchanged. Demo/system snapshots and reports
 survive a web restart as labelled historical observations. Confirmation
 text is deliberately never restored or filled automatically. The restore form appears only after an explicit proposal.
 Results are timestamped snapshots; press check to refresh after an external edit.
@@ -74,35 +72,28 @@ No cleanup command touches system Nginx or other listeners.
 is required. The older standalone web entrypoint remains available, but need not
 be started for this application.
 
-* **Chẩn đoán & khôi phục:** private user Nginx :8080, four MCP reads + a separately
+* **Trợ lý → Nginx demo :8080:** private user Nginx :8080, four MCP reads + a separately
   labelled private log read, optional one-request AI explanation, human-approved
   rollback and actual syntax/service/HTTP postchecks.
-* **Công cụ hệ thống:** eleven buttons reuse `run_check` and the existing canonical
+* **Trợ lý → Hệ thống laptop:** eleven buttons reuse `run_check` and the existing canonical
   bindings/SDK transport without inference. Optional system chat uses the existing
-  Agent to choose native read-only tools. Pick laptop or the configured VM explicitly.
+  Agent to choose native read-only tools. These controls run on the local laptop only. Existing VM observations remain labelled as historical VM data; new checks do not reuse that target.
   `service_status`, `verify_fix`, `disk_usage`, `listening_ports`, `list_failed_units`,
   `query_journal`, `search_log`, `memory_oom_events`, `failed_logins`, `detect_anomaly`,
   `check_config`. Nginx here is **system nginx.service / port 80**, not the demo.
-* **Hồ sơ & so sánh:** keep the last ten validated system observations in private state,
-  explicitly save private immutable incident reports, compare two time-ordered
-  observations of the same machine, download full reports. A comparison is not
-  a claim of repair. Recent history and saved incidents persist after restarting
-  the web process. Demo reports remain downloadable in the first tab.
-* **Hành động VM:** exposes the existing `restart_service` human-terminal workflow
-  for linux-log-lab-hien only. Web can open the trusted terminal and read validated
-  receipts/postchecks. It has no approve, grant, execute or arbitrary-command route.
-  Approval and execution each require the user's confirmation in that terminal.
+* **Lịch sử:** retain up to ten completed observations per demo/system owner in private state. Expand a prior card to see its typed facts, original evidence IDs/source/timestamps and download the complete original report. System incident saving and manual comparison remain in the sidebar disclosure. History survives web restart/reset; approval text does not.
+* **So với lần trước** on a card, or ask **“so sánh với lần trước”**: application code selects the immediate earlier completed observation of the same target and check scope, then reuses the existing typed comparison. It never mixes demo/system/VM data or calls a collector again. Missing history or reused evidence is rejected; partial/truncated observations retain their limits. The direct button skips AI. Otherwise at most one bounded, optional AI explanation cites evidence from both times, with the same worker cleanup ownership. No executor or approval access is supplied to that explanation. Citation IDs do not verify its meaning; a comparison is not proof of cause or repair. Diagnosis and historical comparison use separate fixed application-owned explanation policies; user/model data cannot replace either policy. The comparison projection carries typed facts once per tool and original evidence metadata once per ID, with a 2,000-byte ceiling. For a short explanation it selects one relevant or changed check, identifies that check in the AI disclosure, and retains the complete comparison table/report. If one selected check still exceeds the ceiling, AI is explicitly skipped. Both observation times must be cited; malformed, incomplete or insufficiently cited prose stays hidden without retry. Comparison prose is capped at 120 characters. Narrow checks reject observed wrong-language/repeated or obviously unfinished outputs; these checks are not semantic verification and may reject benign wording. Safe reason codes and timing/token counts are retained without raw prompts or reasoning.
+Legacy VM controls and the Advanced tab are removed from the current web. The retained VM implementation and all authorization rules are unchanged.
 
-The twelve canonical tools and application-owned `rollback_config` retain their
-separate scopes. All API namespaces use the existing Host/Origin/session token/CSP
+The web exposes eleven read-only system tools and application-owned `rollback_config` in their separate scopes. The retained canonical `restart_service` is outside this web UI. All API namespaces use the existing Host/Origin/session token/CSP
 guards. One diagnosis or action owner at a time; pending cleanup blocks another
-operation across tabs. Cancel/close joins existing owners instead of abandoning
-MCP/model/VM processes. Merely opening a tab never calls a Linux tool or boots a VM.
-Explicitly opening the VM terminal may boot the existing configured VM as before.
+operation across the conversation and history. Cancel/close joins existing owners instead of abandoning
+MCP/model/VM processes. Merely opening history or selecting a target never calls a Linux tool or boots a VM.
+The current page neither selects a VM target nor requests a VM terminal.
 
 **Local limits:** system `check_config` may return `PERMISSION_DENIED` under an
 ordinary account; the app does not grant root or change groups. Private demo
-`nginx -t` is available in the first tab. Log/anomaly tools need actual visible
+`nginx -t` is available when the Nginx demo target is selected. Log/anomaly tools need actual visible
 history and baseline; a zero count or partial result is not universal acceptance.
 No synthetic fallback is used to turn a missing permission/baseline into success.
 The VM must already have its reviewed runtime/reader/helper configuration; no
@@ -155,7 +146,7 @@ therefore diagnoses a real missing private file, not `/etc` access.
 Evidence appears incrementally. Application advice is immediately usable without
 AI. Failure, invalid output/citations, warmup failure or model deadline are shown
 as **no valid AI explanation**, not silently converted to a model success. You can
-press **Đọc trực tiếp · không AI**. A second AI request is never sent
+press **Đọc trực tiếp** (no AI). A second AI request is never sent
 as an automatic retry. Model timeout/worker termination does not prove Ollama
 backend inference stopped. Four SDK calls and one file read are app-selected;
 there is no AI tool-selection accuracy metric in this fast demo.
@@ -272,7 +263,7 @@ The output directory must be new and is separate from production state.
 The web process watches **only** the private demo `conf` directory and filters
 events for `nginx.conf`. It observes close-write and atomic replacement/rename,
 compares byte hashes, and retains at most 12 observations. Same-byte saves do not
-count as content changes. The card **Thay đổi cấu hình** shows detection time,
+count as content changes. The card **Lịch sử thay đổi cấu hình** shows detection time,
 redacted previous/observed diff and explicit coverage limitations. It makes no
 service call or configuration write and is not a new MCP tool. The watcher owns
 one non-inheritable fd and one joined thread, closed with the web process.

@@ -14,11 +14,13 @@ from .system_tools import SystemTools
 from .profile import DemoFailure,UNIT,ROOT
 from .rollback import Rollback,operation_lock
 from .session import diagnose
+from agent.incidents import SnapshotHistory
+from uuid import uuid4
 
 
 class Workspace:
     def __init__(self,*,persistent=False):
-        self.persistent=persistent;self.store=None
+        self.persistent=persistent;self.store=None;self.history=SnapshotHistory();self.history_paths={};self.conversation=None
         self.lock=threading.RLock();self.worker=None;self.rollback=Rollback(persistent=persistent);self.closing=False;self.model_error=None
         self.state=dict(phase='idle',timeline=[],target=UNIT,cleanup_pending=False);self.report=None;self.changes=None
         if persistent:
@@ -28,6 +30,21 @@ class Workspace:
                 if (type(saved.get('state')) is not dict or saved['state'].get('phase') not in ('idle','running','done','error')):
                     raise DemoFailure('SAVED_STATE_INVALID')
                 self.state=saved['state'];self.state.update(recovered_history=True)
+                import re
+                from agent.cli.report_store import read_report
+                entries=saved.get('history',[])
+                if type(entries) is not list or len(entries)>10:raise DemoFailure('SAVED_STATE_INVALID')
+                for pair in entries:
+                    if type(pair) is not list or len(pair)!=2:raise DemoFailure('SAVED_STATE_INVALID')
+                    record,name=pair
+                    if (type(record) is not dict or not re.fullmatch('[a-f0-9]{32}',str(record.get('id','')))
+                            or record['id'] in self.history.records or type(record.get('facts')) is not dict
+                            or record.get('target')!='lla-nginx-demo.service:8080'
+                            or record.get('scope')!='user_demo' or type(name) is not str
+                            or not re.fullmatch(r'(?:web|rollback)-[a-f0-9]{32}\.md',name)):
+                        raise DemoFailure('SAVED_STATE_INVALID')
+                    self.history.records[record['id']]=(record,read_report(name,parent_path=ROOT))
+                    self.history_paths[record['id']]=name
                 report=saved.get('report')
                 if report:
                     from agent.cli.report_store import read_report
@@ -40,7 +57,23 @@ class Workspace:
             if action and action.get('cleanup_pending'):
                 self.state.update(phase='error',error='RECOVERY_REQUIRED',cleanup_pending=True)
     def persist(self):
-        if self.store:self.store.save(dict(state=self.state,report=self.state.get('report')))
+        if self.store:self.store.save(dict(state=self.state,report=self.state.get('report'),
+            history=[[record,self.history_paths[record['id']]] for record,_ in self.history.records.values()]))
+    def history_list(self):
+        with self.lock:return self.history.list()
+    def remember(self):
+        if self.state.get('cleanup_pending') or not self.report or not self.state.get('results'):return
+        identity=self.state.get('observation_id')
+        if not identity:return
+        if identity in self.history.records:return
+        record=dict(id=identity,scope='user_demo',target='lla-nginx-demo.service:8080',
+            status=self.state.get('status') or 'limited',cleanup_pending=False,
+            question=self.state.get('question','Hậu kiểm sau khôi phục'),
+            summary=(self.state.get('recommendation') or {}).get('summary',''),
+            mode='direct' if not self.state.get('ai_requested') else 'explanation')
+        self.history.add(record,self.state['results'],self.report)
+        self.history_paths[identity]=PurePosixPath(self.state['report']).name
+        self.history_paths={key:value for key,value in self.history_paths.items() if key in self.history.records}
     def snapshot(self):
         with self.lock:
             value=dict(**deepcopy(self.state),action=self.rollback.snapshot())
@@ -56,6 +89,10 @@ class Workspace:
                 # Model unavailability disables explanation, never direct evidence.
                 from agent.llm.redaction import _clean
                 body=dict(body,question=_clean(body['question']))
+            elif kind=='compare':
+                from .conversation import validate_request
+                body=validate_request(body)
+                if self.conversation is None:raise WebError('NOT_FOUND',404)
             elif kind=='propose':
                 if body!={}:raise WebError('INVALID_REQUEST')
             elif kind=='reject':
@@ -70,9 +107,11 @@ class Workspace:
             else:raise WebError('NOT_FOUND',404)
             self.state.update(phase='running',operation=kind,error=None,cleanup_pending=True,stage=None)
             self.state.pop('recovered_history',None)
+            if kind in ('diagnose','restore'):self.state.update(observation_id=uuid4().hex)
             if kind=='diagnose':
-                self.state.update(timeline=[dict(kind='question',text=body['question'])],results={},audit=None,extraction=None,recommendation=None,report=None,status=None,ai_requested=not body['direct'])
+                self.state.update(question=body['question'],comparison=None,timeline=[dict(kind='question',text=body['question'])],results={},audit=None,extraction=None,recommendation=None,report=None,status=None,ai_requested=not body['direct'])
                 self.report=None
+            if kind=='compare':self.state.update(comparison=None,comparison_id=uuid4().hex)
             try:self.persist()  # Durable intent before starting a worker or write.
             except DemoFailure:
                 self.state.update(phase='error',error='STATE_SAVE_FAILED',cleanup_pending=False)
@@ -114,6 +153,16 @@ class Workspace:
                 timeline.append(dict(kind='conclusion',text=audit.get('ai_text') or report.conclusion,limitation='Journal chỉ phản ánh invocation/cửa sổ đọc được; chưa xác nhận toàn bộ lịch sử hoặc mọi nguyên nhân.' if report.status=='limited' else '',citations=list(report.citations),status=report.status))
                 with self.lock:
                     self.report=artifact;self.state.update(timeline=timeline,results=results,audit=audit,extraction=audit.get('extraction'),recommendation=audit.get('recommendation'),report=str(path),status=report.status)
+            elif kind=='compare':
+                def progress(value):
+                    with self.lock:self.state['comparison']=value
+                def cleanup(pending):
+                    nonlocal cleanup_pending
+                    cleanup_pending=pending
+                    with self.lock:self.state.update(stage='cleanup' if pending else None,cleanup_pending=pending)
+                value=await self.conversation.run(body,ai_unavailable=self.model_error,on_result=progress,on_cleanup=cleanup)
+                cleanup_pending=value['cleanup_pending']
+                with self.lock:self.state['comparison']=value
             elif kind=='propose':await self.rollback.propose()
             elif kind=='reject':
                 with operation_lock():self.rollback.reject(body['action_id'])
@@ -138,10 +187,11 @@ class Workspace:
             asyncio.run(work())
             with self.lock:
                 self.state.update(phase='done',cleanup_pending=bool(cleanup_pending or self.rollback.action and self.rollback.action.get('cleanup_pending')))
+                if kind in ('diagnose','restore'):self.remember()
                 self.persist()
         except BaseException as error:
             with self.lock:
-                self.state.update(phase='error',error=error.code if isinstance(error,DemoFailure) else 'DEMO_OPERATION_FAILED',cleanup_pending=bool(cleanup_pending or isinstance(error,DemoFailure) and error.code=='CLEANUP_PENDING' or self.rollback.action and self.rollback.action.get('cleanup_pending')))
+                self.state.update(phase='error',error=error.code if isinstance(error,(DemoFailure,WebError)) else 'DEMO_OPERATION_FAILED',cleanup_pending=bool(cleanup_pending or isinstance(error,DemoFailure) and error.code=='CLEANUP_PENDING' or self.rollback.action and self.rollback.action.get('cleanup_pending')))
                 try:self.persist()
                 except DemoFailure:self.state.update(error='STATE_SAVE_FAILED')
     def close(self):
@@ -164,6 +214,13 @@ class Handler(GuardedHandler):
             elif self.path=='/api/state':
                 state=self.server.owner.snapshot();state['other_busy']=self.server.tools.busy
                 self._reply(200,state)
+            elif self.path=='/api/conversation':
+                self._reply(200,self.server.owner.conversation.records())
+            elif self.path.startswith('/api/conversation/report/'):
+                parts=self.path.removeprefix('/api/conversation/report/').split('/')
+                if len(parts)!=2:raise WebError('NOT_FOUND',404)
+                artifact=self.server.owner.conversation.report(*parts)
+                self._reply(200,artifact.encode(),'text/markdown; charset=utf-8',download=True)
             elif self.path.startswith(('/api/system/', '/api/vm/')):
                 status,value,download=self.server.tools.get(self.path)
                 self._reply(status,value.encode() if download else value,
@@ -185,7 +242,7 @@ class Handler(GuardedHandler):
             body=_decode(self.rfile.read(int(lengths[0])))
             if self.path.startswith(('/api/system/', '/api/vm/')):
                 status,value=self.server.tools.post(self.path,body);self._reply(status,value);return
-            routes={'/api/diagnose':'diagnose','/api/propose':'propose','/api/restore':'restore','/api/reject':'reject'}
+            routes={'/api/diagnose':'diagnose','/api/propose':'propose','/api/restore':'restore','/api/reject':'reject','/api/compare':'compare'}
             if self.path not in routes:raise WebError('NOT_FOUND',404)
             self.server.tools.require_idle()
             self.server.owner.start(routes[self.path],body);self._reply(202,dict(accepted=True))
@@ -201,6 +258,8 @@ class Server(LocalServer):
         from http.server import HTTPServer
         import secrets
         self.owner=owner;self.tools=SystemTools(owner) if tools is None else tools
+        from .conversation import Conversation
+        owner.conversation=Conversation(owner,self.tools.diagnostics)
         self._owners_closed=False;self.token=secrets.token_hex(32)
         HTTPServer.__init__(self,('127.0.0.1',port),Handler)
         self.authority='127.0.0.1:'+str(self.server_port);self.origin='http://'+self.authority

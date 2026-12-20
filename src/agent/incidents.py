@@ -61,6 +61,8 @@ class SnapshotHistory:
         record = {'id': state['id'], 'at': now(), 'scope': state['scope'],
                   'target': state.get('target','laptop này'), 'status': state['status'],
                   'mode': state.get('mode','chat'), 'tools': list(results),
+                  'question': _clean(state.get('question',''))[:500],
+                  'summary': _clean(state.get('summary',state.get('text','')))[:2000],
                   'elapsed_seconds': state.get('elapsed_seconds'),
                   'facts': {n: {'status': r['status'], 'truncated': r['truncated'],
                       'values': facts(n,r), 'evidence': [{k:e[k] for k in

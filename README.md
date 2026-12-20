@@ -58,12 +58,11 @@ Click **Xem bản khôi phục**, inspect the redacted diff, and **type the acti
 ID yourself**. Press **Duyệt & khôi phục** once to restore, or
 **Hủy đề xuất** to cancel without writing. Observe fresh config/service/HTTP
 results. Model failure, invalid citations or its 14-second request deadline do not
-remove the application evidence/advice. No model retry or mock fallback is used. Use **Đọc trực tiếp · không AI** for
-evidence-only checks, or **Hỏi AI** for the optional explanation. The same page now includes **Công cụ hệ thống** (all 11 read-only tools),
-**Hồ sơ & so sánh**, and **Hành động VM** (the existing human-terminal restart flow).
-No second web port is needed. **Nâng cao** keeps metadata, hashes and scope limits.
+remove the application evidence/advice. No model retry or mock fallback is used. Use **Đọc trực tiếp** (no AI) for
+evidence-only checks, or **Hỏi AI** for the optional explanation. The web uses one conversation with its question field at the bottom and completed checks as result cards. Select **Nginx demo :8080** for diagnosis/recovery or **Hệ thống laptop** for the 11 read-only system tools. Open **Lịch sử** for previous observations and saved reports. **So với lần trước** (or ask “so sánh với lần trước”) compares the latest completed observation with its immediate predecessor of the same target and check scope; it does not collect new data. AI explanation is optional and does not verify the comparison semantically. The older VM action UI is excluded from this web workflow; its implementation remains in the repository.
+No second web port is needed. Evidence and scope limits are available in disclosures next to the result; there is no Advanced tab.
 The demo also observes its private `conf/nginx.conf` with Linux inotify: the
-**Thay đổi cấu hình** card shows detection time and redacted before/after diffs.
+**Lịch sử thay đổi cấu hình** card shows detection time and redacted before/after diffs.
 It links matching checked bytes to existing config/log evidence, not an inferred
 editor or a causal verdict. inotify does not identify who edited the file;
 system `/etc/nginx` and auditd configuration are outside this feature's scope.

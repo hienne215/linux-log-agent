@@ -89,5 +89,7 @@ def retire_after_operator_reset():
     for name in ('rollback','demo'):
         store=StateStore(name)
         if store.path.exists():
+            previous=store.load() if name=='demo' else None
             store.save(dict(action=None,event='operator_reset') if name=='rollback'
-                else dict(state=dict(phase='idle',cleanup_pending=False),report=None))
+                else dict(state=dict(phase='idle',cleanup_pending=False),report=None,
+                    history=(previous or {}).get('history',[])))

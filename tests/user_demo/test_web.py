@@ -135,3 +135,27 @@ class WebTests(unittest.TestCase):
         with patch.object(self.owner,'_work') as work:
             self.assertEqual(self.request('/api/diagnose',dict(question='read',direct=True),self.auth())[0],202)
             self.owner.worker.join();work.assert_called_once()
+
+    def test_comparison_routes_keep_guards_and_never_dispatch_collectors(self):
+        from test_conversation import add
+        add(self.owner,'a',1);add(self.owner,'b',2)
+        body=dict(question='So sánh với lần trước',target='demo',explain=False)
+        self.assertEqual(self.request('/api/conversation')[0],403)
+        self.assertEqual(self.request('/api/compare',body)[0],403)
+        self.assertEqual(self.request('/api/compare',dict(body,approved=True),self.auth())[0],400)
+        with patch('agent.user_demo.web.diagnose') as dispatch,patch.object(self.owner.rollback,'rollback_config') as write:
+            self.assertEqual(self.request('/api/compare',body,self.auth())[0],202)
+            self.owner.worker.join(3);self.assertFalse(self.owner.worker.is_alive())
+        dispatch.assert_not_called();write.assert_not_called()
+        self.assertEqual(self.owner.snapshot()['comparison']['before'],'a'*32)
+        self.assertFalse(self.owner.snapshot()['cleanup_pending'])
+        code,raw,_=self.request('/api/conversation/report/demo/'+('a'*32),headers=self.auth())
+        self.assertEqual(code,200);self.assertIn(b'immutable fixture report a',raw)
+        self.assertEqual(self.request('/api/conversation/report/demo/../private',headers=self.auth())[0],404)
+
+    def test_comparison_insufficient_history_has_safe_error_not_generic_failure(self):
+        body=dict(question='So sánh với lần trước',target='demo',explain=False)
+        self.assertEqual(self.request('/api/compare',body,self.auth())[0],202)
+        self.owner.worker.join(3)
+        self.assertEqual(self.owner.snapshot()['error'],'INSUFFICIENT_HISTORY')
+        self.assertFalse(self.owner.snapshot()['cleanup_pending'])
